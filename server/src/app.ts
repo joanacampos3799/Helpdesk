@@ -2,17 +2,31 @@ import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import type { ApiError, HealthResponse } from '@helpdesk/shared'
 
-export function createApp() {
+export interface AppDependencies {
+  /** Resolves if the database answers, rejects otherwise. */
+  checkDatabase: () => Promise<void>
+}
+
+export function createApp({ checkDatabase }: AppDependencies) {
   const app = express()
 
   app.use(express.json())
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
+    let database: HealthResponse['database'] = 'ok'
+    try {
+      await checkDatabase()
+    } catch (err) {
+      console.error('Health check: database unreachable', err)
+      database = 'unreachable'
+    }
+
     const body: HealthResponse = {
-      status: 'ok',
+      status: database === 'ok' ? 'ok' : 'error',
+      database,
       timestamp: new Date().toISOString(),
     }
-    res.json(body)
+    res.status(database === 'ok' ? 200 : 503).json(body)
   })
 
   // Unknown API routes return JSON instead of Express's default HTML page.

@@ -3,7 +3,7 @@ import type { HealthResponse } from '@helpdesk/shared'
 
 type HealthState =
   | { kind: 'loading' }
-  | { kind: 'ok'; data: HealthResponse }
+  | { kind: 'loaded'; data: HealthResponse }
   | { kind: 'error'; message: string }
 
 export default function App() {
@@ -14,9 +14,12 @@ export default function App() {
 
     fetch('/api/health', { signal: controller.signal })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`Request failed with status ${res.status}`)
+        // 503 still carries a health body (the database is down, the API is up).
+        if (!res.ok && res.status !== 503) {
+          throw new Error(`Request failed with status ${res.status}`)
+        }
         const data = (await res.json()) as HealthResponse
-        setHealth({ kind: 'ok', data })
+        setHealth({ kind: 'loaded', data })
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
@@ -30,15 +33,25 @@ export default function App() {
   return (
     <main className="container">
       <h1>Helpdesk</h1>
-      <p>
-        API status: {health.kind === 'loading' && <span>checking…</span>}
-        {health.kind === 'ok' && (
-          <span className="ok">{health.data.status}</span>
-        )}
-        {health.kind === 'error' && (
-          <span className="error">unreachable ({health.message})</span>
-        )}
-      </p>
+      {health.kind === 'loading' && <p>Checking API…</p>}
+      {health.kind === 'error' && (
+        <p>
+          API: <span className="error">unreachable ({health.message})</span>
+        </p>
+      )}
+      {health.kind === 'loaded' && (
+        <>
+          <p>
+            API: <span className="ok">ok</span>
+          </p>
+          <p>
+            Database:{' '}
+            <span className={health.data.database === 'ok' ? 'ok' : 'error'}>
+              {health.data.database}
+            </span>
+          </p>
+        </>
+      )}
     </main>
   )
 }

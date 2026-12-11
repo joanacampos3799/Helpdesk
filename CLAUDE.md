@@ -23,6 +23,7 @@ Known library IDs:
 | Vite | `/websites/vite_dev` |
 | Express | `/websites/expressjs` |
 | PostgreSQL Docker image | `/docker-library/postgres` |
+| Prisma | `/llmstxt/prisma_io_llms-full_txt` |
 | Better Auth | `/better-auth/better-auth` |
 | pg-boss | `/timgit/pg-boss` |
 
@@ -39,6 +40,8 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 - Server: `createApp()` in `server/src/app.ts` builds the Express app; `server/src/index.ts` only starts it. Tests use `createApp()` directly.
 - All API routes live under `/api`. Unknown `/api` routes return a JSON 404; errors go to one error handler that returns JSON.
 - Types for API request and response bodies go in `shared/src/index.ts` so client and server agree.
+- Database: Prisma 7 (stable 7.x; npm's `latest` tag points at an 8.0 release candidate, don't upgrade to it by accident). Schema in `server/prisma/schema.prisma`, config in `server/prisma.config.ts`, client created in `server/src/db.ts` with the `@prisma/adapter-pg` driver adapter. The generated client is in `server/src/generated/` (gitignored, never edit). Run the Prisma CLI through Bun (`bun --bun prisma`) so `server/.env` is loaded.
+- `createApp()` takes its dependencies (such as `checkDatabase`) as arguments, so tests can pass stubs instead of a real database.
 
 ## Commands (run from the root)
 
@@ -52,6 +55,9 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 | `bun run format` / `format:check` | Format / check with Prettier |
 | `bun run build` | Build the client |
 | `bun run db:up` / `db:down` / `db:logs` | Local PostgreSQL via Docker Compose |
+| `bun run db:migrate` | Create and apply a migration after changing `schema.prisma` |
+| `bun run db:generate` | Regenerate the Prisma client (also runs on `bun install`) |
+| `bun run db:deploy` / `db:studio` | Apply migrations without creating new ones / open Prisma Studio |
 
 Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, and make sure they pass.
 
@@ -68,7 +74,8 @@ Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, an
 ## Local environment
 
 - Client dev server: port 5173 (Vite moves to the next free port if it is taken). API: port 3000. The client proxies `/api` to the API in development.
-- PostgreSQL (Docker Compose): host port **5433**, user, password and database `helpdesk`. `DATABASE_URL` is in `server/.env` (copy from `server/.env.example`). PostgreSQL 18 images store data under `/var/lib/postgresql`, not `.../data`.
+- Database in use: the locally installed PostgreSQL 19 on port 5432, database `helpdesk`. `DATABASE_URL` is in `server/.env` (copy from `server/.env.example`).
+- Alternative, Docker Compose (Docker is not installed on this machine yet): host port **5433**, user, password and database `helpdesk`. PostgreSQL 18 images store data under `/var/lib/postgresql`, not `.../data`.
 - Bun auto-loads `.env` files; no dotenv package needed. Never commit `.env` files.
 - Windows machine: if `bun` is not on PATH in a shell, it is at `%USERPROFILE%\.bun\bin\bun.exe`.
 

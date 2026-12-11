@@ -1,4 +1,6 @@
 node_modules
 dist
+server/src/generated
+server/prisma/migrations
 bun.lock
 *.md

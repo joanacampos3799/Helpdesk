@@ -1,0 +1,13 @@
+// Prisma schema. Models are added phase by phase (see implementation-plan.md).
+// After changing this file: bun run db:migrate
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  runtime      = "bun"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}

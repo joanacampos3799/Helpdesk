@@ -21,6 +21,7 @@
     "db:migrate": "bun run --filter @helpdesk/server db:migrate",
     "db:deploy": "bun run --filter @helpdesk/server db:deploy",
     "db:studio": "bun run --filter @helpdesk/server db:studio",
+    "db:seed": "bun run --filter @helpdesk/server db:seed",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

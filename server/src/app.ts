@@ -1,14 +1,21 @@
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
-import type { ApiError, HealthResponse } from '@helpdesk/shared'
+import { toNodeHandler } from 'better-auth/node'
+import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
+import type { Auth } from './auth.ts'
+import { createRequireAuth } from './require-auth.ts'
 
 export interface AppDependencies {
   /** Resolves if the database answers, rejects otherwise. */
   checkDatabase: () => Promise<void>
+  auth: Auth
 }
 
-export function createApp({ checkDatabase }: AppDependencies) {
+export function createApp({ checkDatabase, auth }: AppDependencies) {
   const app = express()
+
+  // Better Auth reads the raw body itself, so it must come before express.json().
+  app.all('/api/auth/*splat', toNodeHandler(auth))
 
   app.use(express.json())
 
@@ -27,6 +34,14 @@ export function createApp({ checkDatabase }: AppDependencies) {
       timestamp: new Date().toISOString(),
     }
     res.status(database === 'ok' ? 200 : 503).json(body)
+  })
+
+  const requireAuth = createRequireAuth(auth)
+
+  app.get('/api/me', requireAuth, (_req, res) => {
+    const { id, name, email } = res.locals.user
+    const body: MeResponse = { user: { id, name, email } }
+    res.json(body)
   })
 
   // Unknown API routes return JSON instead of Express's default HTML page.

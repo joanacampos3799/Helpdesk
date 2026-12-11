@@ -22,9 +22,9 @@ Goal: an empty app that runs locally with one command.
 
 Goal: the admin can log in and create agents; nobody can sign themselves up.
 
-- [ ] 1.1 Install Better Auth with the Prisma adapter and generate the auth tables (user, session, account)
-- [ ] 1.2 Configure email and password login with public sign-up disabled
-- [ ] 1.3 Configure database sessions (cookie cache off) and an HTTP-only, secure session cookie
+- [x] 1.1 Install Better Auth with the Prisma adapter and generate the auth tables (user, session, account)
+- [x] 1.2 Configure email and password login with public sign-up disabled
+- [x] 1.3 Configure database sessions (cookie cache off) and an HTTP-only, secure session cookie
 - [ ] 1.4 Add the admin plugin with `admin` and `agent` roles
 - [ ] 1.5 Write the seed script that creates the first admin from environment variables (and does nothing if an admin already exists)
 - [ ] 1.6 Add server middleware: `requireAuth` and `requireRole("admin")`

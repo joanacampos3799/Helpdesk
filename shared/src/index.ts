@@ -6,6 +6,15 @@ export interface HealthResponse {
   timestamp: string
 }
 
+/** GET /api/me: the logged-in user. */
+export interface MeResponse {
+  user: {
+    id: string
+    name: string
+    email: string
+  }
+}
+
 export interface ApiError {
   error: string
 }

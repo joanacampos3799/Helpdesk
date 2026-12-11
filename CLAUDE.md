@@ -41,7 +41,9 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 - All API routes live under `/api`. Unknown `/api` routes return a JSON 404; errors go to one error handler that returns JSON.
 - Types for API request and response bodies go in `shared/src/index.ts` so client and server agree.
 - Database: Prisma 7 (stable 7.x; npm's `latest` tag points at an 8.0 release candidate, don't upgrade to it by accident). Schema in `server/prisma/schema.prisma`, config in `server/prisma.config.ts`, client created in `server/src/db.ts` with the `@prisma/adapter-pg` driver adapter. The generated client is in `server/src/generated/` (gitignored, never edit). Run the Prisma CLI through Bun (`bun --bun prisma`) so `server/.env` is loaded.
-- `createApp()` takes its dependencies (such as `checkDatabase`) as arguments, so tests can pass stubs instead of a real database.
+- `createApp()` takes its dependencies (such as `checkDatabase` and `auth`) as arguments, so tests can pass stubs instead of a real database.
+- Auth: Better Auth, built by `createAuth()` in `server/src/auth.ts`; the Prisma-backed instance is `auth` in `server/src/db.ts`, tests use `memoryAdapter`. Its handler is mounted at `/api/auth/*splat` **before** `express.json()` (it reads the raw body). Email/password only, sign-up disabled, database sessions with cookie cache off. Auth tables (`user`, `session`, `account`, `verification`) are hand-written in `schema.prisma` to match Better Auth's core schema; update them if a plugin adds fields. Env: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CLIENT_ORIGIN`.
+- Protected routes use `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 without a valid session, otherwise `res.locals.user` and `res.locals.session` are set.
 
 ## Commands (run from the root)
 
@@ -58,6 +60,7 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 | `bun run db:migrate` | Create and apply a migration after changing `schema.prisma` |
 | `bun run db:generate` | Regenerate the Prisma client (also runs on `bun install`) |
 | `bun run db:deploy` / `db:studio` | Apply migrations without creating new ones / open Prisma Studio |
+| `bun run db:seed` | Create the first user from `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` (skips if it exists) |
 
 Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, and make sure they pass.
 

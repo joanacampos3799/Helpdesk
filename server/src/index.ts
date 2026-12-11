@@ -1,9 +1,9 @@
 import { createApp } from './app.ts'
-import { checkDatabase, prisma } from './db.ts'
+import { auth, checkDatabase, prisma } from './db.ts'
 
 const port = Number(process.env.PORT ?? 3000)
 
-const server = createApp({ checkDatabase }).listen(port, () => {
+const server = createApp({ checkDatabase, auth }).listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`)
 })
 

@@ -1,0 +1,25 @@
+{
+  "name": "helpdesk",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "client",
+    "server",
+    "shared"
+  ],
+  "scripts": {
+    "dev": "bun run --parallel --workspaces --if-present dev",
+    "build": "bun run --filter @helpdesk/client build",
+    "start": "bun run --filter @helpdesk/server start",
+    "test": "bun run --sequential --workspaces --if-present test",
+    "typecheck": "bun run --sequential --workspaces --if-present typecheck",
+    "lint": "oxlint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "oxlint": "^1.97.0",
+    "prettier": "^3.10.2",
+    "typescript": "~7.0.2"
+  }
+}

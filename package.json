@@ -14,6 +14,9 @@
     "test": "bun run --sequential --workspaces --if-present test",
     "typecheck": "bun run --sequential --workspaces --if-present typecheck",
     "lint": "oxlint",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:logs": "docker compose logs -f postgres",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

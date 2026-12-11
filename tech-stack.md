@@ -12,7 +12,7 @@
 | Database | PostgreSQL |
 | ORM | Prisma |
 | Validation | Zod |
-| Authentication | Better Auth (database sessions) + admin plugin |
+| Authentication | Better Auth (database sessions), roles in our own `role` column |
 | Background jobs | pg-boss (PostgreSQL-backed queue) |
 | Email | Mailbox API (Microsoft Graph or Gmail API) or an inbound email service (Postmark, Mailgun, SendGrid) - to be decided |
 | AI | Claude API via `@anthropic-ai/sdk` |
@@ -29,7 +29,7 @@
   - Expired sessions should be removed from the table periodically (for example with a scheduled pg-boss job).
 - **No public sign-up:** email and password sign-up is disabled.
 - **First admin:** created at deployment by a seed script, using credentials from environment variables. The admin should change the password after first login.
-- **Agents:** created by the admin through the admin plugin, with the `agent` role.
+- **Agents:** created by the admin through our own API, with the `agent` role.
 - **Roles:** `admin` and `agent`. Every API route checks the role on the server, not only in the UI.
 
 ## Database

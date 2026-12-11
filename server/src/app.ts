@@ -1,6 +1,7 @@
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import { toNodeHandler } from 'better-auth/node'
+import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
 import { createRequireAuth } from './require-auth.ts'
@@ -39,8 +40,16 @@ export function createApp({ checkDatabase, auth }: AppDependencies) {
   const requireAuth = createRequireAuth(auth)
 
   app.get('/api/me', requireAuth, (_req, res) => {
-    const { id, name, email } = res.locals.user
-    const body: MeResponse = { user: { id, name, email } }
+    const { id, name, email, role } = res.locals.user
+    // Anything other than admin is treated as the least-privileged role.
+    const body: MeResponse = {
+      user: {
+        id,
+        name,
+        email,
+        role: role === Role.Admin ? Role.Admin : Role.Agent,
+      },
+    }
     res.json(body)
   })
 

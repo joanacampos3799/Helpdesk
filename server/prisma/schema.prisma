@@ -27,6 +27,7 @@ model User {
   updatedAt     DateTime  @default(now()) @updatedAt
   sessions      Session[]
   accounts      Account[]
+  role          Role      @default(agent)
 
   @@unique([email])
   @@map("user")
@@ -78,4 +79,11 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+// User roles. Values match the Role constant in @helpdesk/shared and the
+// role field in src/auth.ts.
+enum Role {
+  admin
+  agent
 }

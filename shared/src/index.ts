@@ -6,12 +6,25 @@ export interface HealthResponse {
   timestamp: string
 }
 
+/**
+ * User roles. Same values as the `Role` enum in the Prisma schema.
+ * A const object rather than a TypeScript `enum`, so it is plain JavaScript
+ * and the values stay ordinary strings in JSON.
+ */
+export const Role = {
+  Admin: 'admin',
+  Agent: 'agent',
+} as const
+
+export type Role = (typeof Role)[keyof typeof Role]
+
 /** GET /api/me: the logged-in user. */
 export interface MeResponse {
   user: {
     id: string
     name: string
     email: string
+    role: Role
   }
 }
 

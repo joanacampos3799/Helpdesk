@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
+import { Role } from '@helpdesk/shared'
 
 /**
  * Builds the Better Auth instance. The database adapter is passed in so tests
@@ -21,6 +22,18 @@ export function createAuth(
       enabled: true,
       // No public sign-up: users are created by the seed script (and later by the admin).
       disableSignUp: true,
+    },
+    user: {
+      additionalFields: {
+        // Stored in the `role` column (Prisma enum Role). `input: false` means
+        // no auth endpoint accepts it from the client; only server code sets it.
+        role: {
+          type: [Role.Admin, Role.Agent],
+          required: false,
+          defaultValue: Role.Agent,
+          input: false,
+        },
+      },
     },
     trustedOrigins: [process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'],
   })

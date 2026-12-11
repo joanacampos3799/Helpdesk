@@ -1,0 +1,49 @@
+import { createBrowserRouter, redirect } from 'react-router'
+import { AppLayout } from '@/components/AppLayout'
+import { PageLoading } from '@/components/PageLoading'
+import { ProtectedRoute } from '@/components/ProtectedRoute'
+import { RouteError } from '@/components/RouteError'
+import { HomePage } from '@/pages/HomePage'
+import { LoginPage } from '@/pages/LoginPage'
+import {
+  APP_ROUTE_ID,
+  loginAction,
+  loginLoader,
+  logoutAction,
+  sessionLoader,
+} from '@/routes/auth'
+
+export const router = createBrowserRouter([
+  {
+    // Pathless root: shown while the first loaders run, and for any error below.
+    HydrateFallback: PageLoading,
+    ErrorBoundary: RouteError,
+    children: [
+      {
+        path: '/login',
+        Component: LoginPage,
+        loader: loginLoader,
+        action: loginAction,
+      },
+      // Sign out is a POST from the nav bar; a GET here just goes home.
+      { path: '/logout', action: logoutAction, loader: () => redirect('/') },
+      {
+        // Everything below needs a session: the loader redirects to /login first.
+        id: APP_ROUTE_ID,
+        loader: sessionLoader,
+        Component: ProtectedRoute,
+        children: [
+          {
+            Component: AppLayout,
+            children: [
+              { index: true, Component: HomePage },
+              // Admin-only pages go under a nested guard, e.g.:
+              // { element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }
+            ],
+          },
+        ],
+      },
+      { path: '*', loader: () => redirect('/') },
+    ],
+  },
+])

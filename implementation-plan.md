@@ -28,9 +28,9 @@ Goal: the admin can log in and create agents; nobody can sign themselves up.
 - [x] 1.4 Add `admin` and `agent` roles (a `role` column on the user; the Better Auth admin plugin was dropped)
 - [x] 1.5 Write the seed script that creates the first admin from environment variables (and does nothing if an admin already exists)
 - [ ] 1.6 Add server middleware: `requireAuth` and `requireRole("admin")`
-- [ ] 1.7 Build the login page and logout
+- [x] 1.7 Build the login page and logout
 - [ ] 1.8 Add protected routes in the client and redirect to login when the session ends
-- [ ] 1.9 Build the app layout: navigation, current user, logout
+- [x] 1.9 Build the app layout: navigation, current user, logout
 - [ ] 1.10 Build the admin Users page: list users
 - [ ] 1.11 Add "Create agent" API and form (name, email, temporary password)
 - [ ] 1.12 Add deactivate / reactivate agent, which also ends their sessions (needs its own column on the user, e.g. `active`)

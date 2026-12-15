@@ -3,16 +3,11 @@ import type { ErrorRequestHandler } from 'express'
 import { toNodeHandler } from 'better-auth/node'
 import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
-import type {
-  ApiError,
-  HealthResponse,
-  MeResponse,
-  UsersResponse,
-} from '@helpdesk/shared'
+import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
-import { createRequireAuth, requireRole } from './require-auth.ts'
-import { listUsers } from './users.ts'
+import { createRequireAuth } from './require-auth.ts'
+import { createUsersRouter } from './users-router.ts'
 
 export interface AppDependencies {
   /** Resolves if the database answers, rejects otherwise. */
@@ -83,16 +78,8 @@ export function createApp({
     res.json(body)
   })
 
-  // Admin only: every user, for the Users page.
-  app.get(
-    '/api/users',
-    requireAuth,
-    requireRole(Role.Admin),
-    async (_req, res) => {
-      const body: UsersResponse = { users: await listUsers(auth) }
-      res.json(body)
-    },
-  )
+  // Admin-only user management (GET and POST /api/users).
+  app.use('/api/users', createUsersRouter(auth, requireAuth))
 
   // Unknown API routes return JSON instead of Express's default HTML page.
   app.use('/api', (_req, res) => {

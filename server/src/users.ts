@@ -1,5 +1,5 @@
 import { Role } from '@helpdesk/shared'
-import type { UserListItem } from '@helpdesk/shared'
+import type { CreateUserRequest, UserListItem } from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
 
 export interface NewCredentialUser {
@@ -51,15 +51,43 @@ export async function listUsers(auth: Auth): Promise<UserListItem[]> {
     field: 'name',
     direction: 'asc',
   })
-  return users.map((user) => {
-    const { role } = user as typeof user & { role?: string }
-    return {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      // Anything other than admin is treated as the least-privileged role.
-      role: role === Role.Admin ? Role.Admin : Role.Agent,
-      createdAt: new Date(user.createdAt).toISOString(),
-    }
+  return users.map(toUserListItem)
+}
+
+/**
+ * Creates an agent for the admin's "Create user" form. Returns `null` if a
+ * user with this email already exists (Better Auth compares emails in lower
+ * case). The role is always agent: the seed script creates the admin.
+ */
+export async function createAgent(
+  auth: Auth,
+  { name, email, password }: CreateUserRequest,
+): Promise<UserListItem | null> {
+  const ctx = await auth.$context
+  if (await ctx.internalAdapter.findUserByEmail(email)) return null
+  const user = await createCredentialUser(auth, {
+    name,
+    email,
+    password,
+    role: Role.Agent,
   })
+  return toUserListItem(user)
+}
+
+/** Only the fields the user list shows (never password hashes). */
+function toUserListItem(user: {
+  id: string
+  name: string
+  email: string
+  createdAt: Date | string
+}): UserListItem {
+  const { role } = user as typeof user & { role?: string }
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    // Anything other than admin is treated as the least-privileged role.
+    role: role === Role.Admin ? Role.Admin : Role.Agent,
+    createdAt: new Date(user.createdAt).toISOString(),
+  }
 }

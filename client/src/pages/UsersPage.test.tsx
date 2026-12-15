@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
 import { Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
 import { usersQuery } from '@/routes/users'
@@ -96,6 +97,16 @@ describe('UsersPage', () => {
     expect(within(agentRow!).queryByText('(you)')).not.toBeInTheDocument()
   })
 
+  test('has a "Create user" button above the list', () => {
+    renderUsersPage({ users: [admin] })
+
+    const button = screen.getByRole('button', { name: 'Create user' })
+    expect(
+      button.compareDocumentPosition(screen.getByRole('table')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   test('shows how many users there are', () => {
     renderUsersPage({ users: [admin, agent] })
     expect(screen.getByText('2 users')).toBeInTheDocument()
@@ -112,5 +123,76 @@ describe('UsersPage', () => {
     expect(screen.getByText('0 users')).toBeInTheDocument()
     expect(screen.getByText('No users yet.')).toBeInTheDocument()
     expect(bodyRows()).toHaveLength(1)
+  })
+})
+
+describe('UsersPage create user dialog', () => {
+  /**
+   * While the modal is open, Radix sets `pointer-events: none` on the page
+   * behind it. user-event would refuse to click there, so the check is off:
+   * the click lands outside the dialog as a real one would.
+   */
+  function setup() {
+    const user = userEvent.setup({
+      pointerEventsCheck: PointerEventsCheckLevel.Never,
+    })
+    renderUsersPage({ users: [admin, agent] })
+    return { user }
+  }
+
+  async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Create user' }))
+    return screen.getByRole('dialog', { name: 'Create user' })
+  }
+
+  test('is hidden until the button is clicked', () => {
+    setup()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  test('clicking the button shows the dialog', async () => {
+    const { user } = setup()
+
+    const dialog = await openDialog(user)
+
+    expect(dialog).toBeVisible()
+    expect(within(dialog).getByLabelText('Name')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Email')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Password')).toBeInTheDocument()
+  })
+
+  test('clicking outside the dialog hides it', async () => {
+    const { user } = setup()
+    await openDialog(user)
+
+    // The page heading is behind the modal (hidden from the accessibility
+    // tree while it is open), so clicking it is a click outside the dialog.
+    await user.click(
+      screen.getByRole('heading', { name: 'Users', hidden: true }),
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+  })
+
+  test('pressing Escape hides the dialog', async () => {
+    const { user } = setup()
+    await openDialog(user)
+
+    await user.keyboard('{Escape}')
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+  })
+
+  test('clicking inside the dialog keeps it open', async () => {
+    const { user } = setup()
+    const dialog = await openDialog(user)
+
+    await user.click(within(dialog).getByLabelText('Name'))
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })

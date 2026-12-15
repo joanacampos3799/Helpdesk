@@ -14,7 +14,7 @@ import {
   logoutAction,
   sessionLoader,
 } from '@/routes/auth'
-import { usersLoader } from '@/routes/users'
+import { createUserAction, usersLoader } from '@/routes/users'
 
 export const router = createBrowserRouter([
   {
@@ -45,7 +45,12 @@ export const router = createBrowserRouter([
                 // must check the role too.
                 element: <ProtectedRoute roles={[Role.Admin]} />,
                 children: [
-                  { path: '/users', Component: UsersPage, loader: usersLoader },
+                  {
+                    path: '/users',
+                    Component: UsersPage,
+                    loader: usersLoader,
+                    action: createUserAction,
+                  },
                 ],
               },
             ],

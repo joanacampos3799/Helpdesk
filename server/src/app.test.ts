@@ -3,6 +3,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Role } from '@helpdesk/shared'
 import type {
+  CreateUserResponse,
   HealthResponse,
   MeResponse,
   UsersResponse,
@@ -253,6 +254,149 @@ describe('GET /api/users', () => {
         'role',
       ])
     }
+  })
+})
+
+describe('POST /api/users', () => {
+  const newUser = {
+    name: 'New Agent',
+    email: 'created-agent@example.com',
+    password: 'a-new-password',
+  }
+
+  function postUser(baseUrl: string, body: unknown, cookie?: string) {
+    return fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(cookie && { cookie }),
+      },
+      body: JSON.stringify(body),
+    })
+  }
+
+  async function signInAdmin(baseUrl: string, email: string) {
+    const { cookie } = await createUserAndSignIn(baseUrl, {
+      email,
+      role: Role.Admin,
+    })
+    return cookie
+  }
+
+  test('returns 401 without a session', async () => {
+    const baseUrl = await start(databaseUp)
+    const res = await postUser(baseUrl, newUser)
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'Not authenticated' })
+  })
+
+  test('returns 403 for an agent', async () => {
+    const baseUrl = await start(databaseUp)
+    const { cookie } = await createUserAndSignIn(baseUrl, {
+      email: 'create-agent-agent@example.com',
+    })
+    const res = await postUser(
+      baseUrl,
+      { ...newUser, email: 'by-agent@example.com' },
+      cookie,
+    )
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+  })
+
+  test('creates an agent who can sign in and is listed', async () => {
+    const baseUrl = await start(databaseUp)
+    const cookie = await signInAdmin(baseUrl, 'create-admin@example.com')
+
+    const res = await postUser(baseUrl, newUser, cookie)
+    expect(res.status).toBe(201)
+    const { user } = (await res.json()) as CreateUserResponse
+    expect(user).toMatchObject({
+      name: 'New Agent',
+      email: 'created-agent@example.com',
+      role: Role.Agent,
+    })
+    expect(Object.keys(user).sort()).toEqual([
+      'createdAt',
+      'email',
+      'id',
+      'name',
+      'role',
+    ])
+
+    const list = await fetch(`${baseUrl}/api/users`, { headers: { cookie } })
+    const { users } = (await list.json()) as UsersResponse
+    expect(users).toContainEqual(user)
+
+    const signIn = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: newUser.email,
+        password: newUser.password,
+      }),
+    })
+    expect(signIn.status).toBe(200)
+  })
+
+  test('ignores a role in the body', async () => {
+    const baseUrl = await start(databaseUp)
+    const cookie = await signInAdmin(baseUrl, 'create-role-admin@example.com')
+
+    const res = await postUser(
+      baseUrl,
+      { ...newUser, email: 'wants-admin@example.com', role: Role.Admin },
+      cookie,
+    )
+    expect(res.status).toBe(201)
+    const { user } = (await res.json()) as CreateUserResponse
+    expect(user.role).toBe(Role.Agent)
+  })
+
+  test('returns 400 for invalid details', async () => {
+    const baseUrl = await start(databaseUp)
+    const cookie = await signInAdmin(
+      baseUrl,
+      'create-invalid-admin@example.com',
+    )
+
+    const cases: [unknown, string][] = [
+      [
+        { ...newUser, email: 'short-name@example.com', name: ' Al ' },
+        'Name must be at least 3 characters.',
+      ],
+      [
+        { ...newUser, email: 'short-pass@example.com', password: '1234567' },
+        'Password must be at least 8 characters.',
+      ],
+      [{ ...newUser, email: 'not-an-email' }, 'Enter a valid email address.'],
+      [
+        { ...newUser, email: 'long-name@example.com', name: 'a'.repeat(101) },
+        'Name must be at most 100 characters.',
+      ],
+    ]
+    for (const [body, error] of cases) {
+      const res = await postUser(baseUrl, body, cookie)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error })
+    }
+  })
+
+  test('returns 409 when the email is taken, in any case', async () => {
+    const baseUrl = await start(databaseUp)
+    const cookie = await signInAdmin(baseUrl, 'create-dup-admin@example.com')
+    const user = { ...newUser, email: 'duplicate@example.com' }
+
+    expect((await postUser(baseUrl, user, cookie)).status).toBe(201)
+    const res = await postUser(
+      baseUrl,
+      { ...user, email: 'Duplicate@Example.com' },
+      cookie,
+    )
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({
+      error: 'A user with this email already exists.',
+    })
   })
 })
 

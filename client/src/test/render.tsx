@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import { render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
+import type { ActionFunction } from 'react-router'
 import { Role } from '@helpdesk/shared'
 import { APP_ROUTE_ID } from '@/routes/auth'
 import type { Session } from '@/routes/auth'
@@ -27,6 +28,11 @@ export interface RenderWithQueryOptions {
    * Typed by the query's `queryOptions`.
    */
   seed?: (queryClient: QueryClient) => void
+  /**
+   * The page route's action, in place of the real one (which calls the API),
+   * e.g. a `vi.fn()` that returns what the real action would.
+   */
+  action?: ActionFunction
 }
 
 /**
@@ -40,7 +46,7 @@ export interface RenderWithQueryOptions {
  */
 export function renderWithQuery(
   Component: ComponentType,
-  { path = '/', user = testAdmin, seed }: RenderWithQueryOptions = {},
+  { path = '/', user = testAdmin, seed, action }: RenderWithQueryOptions = {},
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -55,7 +61,7 @@ export function renderWithQuery(
         // Only if the router revalidates (after an action); the first render
         // uses hydrationData.
         loader: () => session,
-        children: [{ path, Component }],
+        children: [{ path, Component, action }],
       },
     ],
     {

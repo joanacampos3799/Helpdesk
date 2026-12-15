@@ -84,7 +84,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
   - `logoutAction`: sign out is a `<Form method="post" action="/logout">`, not a link.
   - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
 - Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
-- Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. This only hides the page; the API must refuse the request as well.
+- Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. Users without the role are redirected to `/`. This only hides the page; the API must refuse the request as well.
 
 ## Commands (run from the root)
 

@@ -1,10 +1,12 @@
 import { createBrowserRouter, redirect } from 'react-router'
+import { Role } from '@helpdesk/shared'
 import { AppLayout } from '@/components/AppLayout'
 import { PageLoading } from '@/components/PageLoading'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { RouteError } from '@/components/RouteError'
 import { HomePage } from '@/pages/HomePage'
 import { LoginPage } from '@/pages/LoginPage'
+import { UsersPage } from '@/pages/UsersPage'
 import {
   APP_ROUTE_ID,
   loginAction,
@@ -37,8 +39,12 @@ export const router = createBrowserRouter([
             Component: AppLayout,
             children: [
               { index: true, Component: HomePage },
-              // Admin-only pages go under a nested guard, e.g.:
-              // { element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }
+              {
+                // Admin-only pages. This only hides them in the UI; the API
+                // must check the role too.
+                element: <ProtectedRoute roles={[Role.Admin]} />,
+                children: [{ path: '/users', Component: UsersPage }],
+              },
             ],
           },
         ],

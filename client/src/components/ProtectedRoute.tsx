@@ -10,7 +10,8 @@ interface ProtectedRouteProps {
 
 /**
  * Route component that only renders its child routes for a logged-in user,
- * optionally with one of `roles`.
+ * optionally with one of `roles`. A user without one of `roles` is redirected
+ * to the home page.
  *
  * The session itself is loaded by `sessionLoader` on the route with id `app`,
  * which already redirects to /login before anything renders; the redirect here
@@ -40,16 +41,10 @@ export function ProtectedRoute({ roles }: ProtectedRouteProps) {
     )
   }
 
+  // Signed in but without one of the roles: send them to the home page.
   const role = session.user.role
   if (roles && (!role || !roles.includes(role))) {
-    return (
-      <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold">Not allowed</h1>
-        <p className="text-muted-foreground">
-          You don&apos;t have access to this page.
-        </p>
-      </div>
-    )
+    return <Navigate to="/" replace />
   }
 
   return <Outlet />

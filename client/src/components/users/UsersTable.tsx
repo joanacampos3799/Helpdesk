@@ -1,5 +1,6 @@
 import { Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
+import { DeleteUserDialog } from '@/components/users/DeleteUserDialog'
 import { EditUserDialog } from '@/components/users/EditUserDialog'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -70,8 +71,14 @@ export function UsersTable({
                     {dateFormat.format(new Date(user.createdAt))}
                   </time>
                 </TableCell>
-                <TableCell className="text-right">
-                  <EditUserDialog user={user} />
+                <TableCell>
+                  <div className="flex justify-end gap-1">
+                    <EditUserDialog user={user} />
+                    {/* The one admin can't be deleted. */}
+                    {user.role !== Role.Admin && (
+                      <DeleteUserDialog user={user} />
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))

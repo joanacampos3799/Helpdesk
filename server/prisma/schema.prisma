@@ -28,6 +28,11 @@ model User {
   sessions      Session[]
   accounts      Account[]
   role          Role      @default(agent)
+  // Soft delete (see deleteUser() in src/users.ts): set when the admin deletes
+  // the user. The row stays; `email` is replaced by a placeholder so the
+  // address can be reused, and the original is kept in `deletedEmail`.
+  deletedAt     DateTime?
+  deletedEmail  String?
 
   @@unique([email])
   @@map("user")

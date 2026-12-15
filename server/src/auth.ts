@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
+import { APIError } from 'better-auth/api'
 import { Role } from '@helpdesk/shared'
 
 /**
@@ -31,7 +32,16 @@ export function createAuth({
    */
   rateLimit?: boolean
 }) {
-  return betterAuth({
+  // Filled in below, for the session hook to reach this instance; hooks only
+  // run after createAuth() has returned.
+  const self: {
+    auth?: {
+      $context: Promise<{
+        internalAdapter: { findUserById(id: string): Promise<unknown> }
+      }>
+    }
+  } = {}
+  const auth = betterAuth({
     ...options,
     rateLimit: { enabled: rateLimit },
     advanced: {
@@ -52,10 +62,51 @@ export function createAuth({
           defaultValue: Role.Agent,
           input: false,
         },
+        // Soft delete (see deleteUser() in users.ts). Server-owned and never
+        // sent to clients.
+        deletedAt: {
+          type: 'date',
+          required: false,
+          input: false,
+          returned: false,
+        },
+        deletedEmail: {
+          type: 'string',
+          required: false,
+          input: false,
+          returned: false,
+        },
+      },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // A deleted user gets no new session, by any sign-in route. The
+          // error is the same as for a wrong password, so it doesn't reveal
+          // that the account exists.
+          // Fails closed: without a request context (server code creating a
+          // session directly) it still checks, through this instance.
+          async before(session, ctx) {
+            const internalAdapter =
+              ctx?.context.internalAdapter ??
+              (await self.auth!.$context).internalAdapter
+            const user = (await internalAdapter.findUserById(
+              session.userId,
+            )) as { deletedAt?: Date | null } | null
+            if (user?.deletedAt) {
+              throw APIError.from('UNAUTHORIZED', {
+                code: 'INVALID_EMAIL_OR_PASSWORD',
+                message: 'Invalid email or password',
+              })
+            }
+          },
+        },
       },
     },
     trustedOrigins: [process.env.CLIENT_ORIGIN ?? 'http://localhost:5173'],
   })
+  self.auth = auth
+  return auth
 }
 
 export type Auth = ReturnType<typeof createAuth>

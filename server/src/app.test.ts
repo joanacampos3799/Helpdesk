@@ -639,6 +639,193 @@ describe('PATCH /api/users/:id', () => {
   })
 })
 
+describe('DELETE /api/users/:id', () => {
+  function deleteUser(baseUrl: string, id: string, cookie?: string) {
+    return fetch(`${baseUrl}/api/users/${id}`, {
+      method: 'DELETE',
+      headers: cookie ? { cookie } : {},
+    })
+  }
+
+  function signIn(baseUrl: string, email: string) {
+    return fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    })
+  }
+
+  /** An admin and an agent, both signed in, with distinct emails per test. */
+  async function adminAndAgent(baseUrl: string, prefix: string) {
+    const admin = await createUserAndSignIn(baseUrl, {
+      email: `${prefix}-admin@example.com`,
+      name: 'Delete Admin',
+      role: Role.Admin,
+    })
+    const agent = await createUserAndSignIn(baseUrl, {
+      email: `${prefix}-agent@example.com`,
+      name: 'Delete Agent',
+    })
+    return { admin, agent }
+  }
+
+  async function listedIds(baseUrl: string, cookie: string) {
+    const res = await fetch(`${baseUrl}/api/users`, { headers: { cookie } })
+    const { users } = (await res.json()) as UsersResponse
+    return users.map((user) => user.id)
+  }
+
+  test('returns 401 without a session', async () => {
+    const baseUrl = await start(databaseUp)
+    const res = await deleteUser(baseUrl, 'any-id')
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'Not authenticated' })
+  })
+
+  test('returns 403 for an agent', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-403')
+    const res = await deleteUser(baseUrl, admin.user.id, agent.cookie)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+    expect(await listedIds(baseUrl, admin.cookie)).toContain(admin.user.id)
+  })
+
+  test('returns 404 for an unknown user', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin } = await adminAndAgent(baseUrl, 'delete-404')
+    const res = await deleteUser(baseUrl, 'no-such-user', admin.cookie)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'User not found.' })
+  })
+
+  test('refuses to delete the admin', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin } = await adminAndAgent(baseUrl, 'delete-admin')
+
+    const res = await deleteUser(baseUrl, admin.user.id, admin.cookie)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'The admin cannot be deleted.' })
+
+    expect(await listedIds(baseUrl, admin.cookie)).toContain(admin.user.id)
+    const me = await fetch(`${baseUrl}/api/me`, {
+      headers: { cookie: admin.cookie },
+    })
+    expect(me.status).toBe(200)
+  })
+
+  test('hides the user, ends their session and blocks sign-in', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-agent')
+
+    const res = await deleteUser(baseUrl, agent.user.id, admin.cookie)
+    expect(res.status).toBe(204)
+
+    expect(await listedIds(baseUrl, admin.cookie)).not.toContain(agent.user.id)
+    const me = await fetch(`${baseUrl}/api/me`, {
+      headers: { cookie: agent.cookie },
+    })
+    expect(me.status).toBe(401)
+    const again = await signIn(baseUrl, 'delete-agent-agent@example.com')
+    expect(again.status).toBe(401)
+  })
+
+  test('keeps the row but blocks a session even if the email were known', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-row')
+    await deleteUser(baseUrl, agent.user.id, admin.cookie)
+
+    // Soft delete: the row is still there, marked, with the email moved aside.
+    const ctx = await auth.$context
+    const row = (await ctx.internalAdapter.findUserById(agent.user.id)) as {
+      email: string
+      deletedAt?: Date | null
+      deletedEmail?: string | null
+    } | null
+    expect(row).not.toBeNull()
+    expect(row!.deletedAt).toBeInstanceOf(Date)
+    expect(row!.deletedEmail).toBe('delete-row-agent@example.com')
+    // Better Auth stores emails in lower case.
+    expect(row!.email).toBe(
+      `deleted+${agent.user.id.toLowerCase()}@deleted.invalid`,
+    )
+
+    // Even with the placeholder email and the right password, no session.
+    expect((await signIn(baseUrl, row!.email)).status).toBe(401)
+  })
+
+  test('frees the email for a new user', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-reuse')
+    await deleteUser(baseUrl, agent.user.id, admin.cookie)
+
+    const res = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: admin.cookie },
+      body: JSON.stringify({
+        name: 'Replacement Agent',
+        email: 'delete-reuse-agent@example.com',
+        password: 'a-new-password',
+      }),
+    })
+    expect(res.status).toBe(201)
+    const { user } = (await res.json()) as CreateUserResponse
+    expect(user.id).not.toBe(agent.user.id)
+  })
+
+  test('retrying repairs a delete that failed before ending the sessions', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-retry')
+    // As if deleteUser() stopped after marking the user: still signed in.
+    const ctx = await auth.$context
+    await ctx.internalAdapter.updateUser(agent.user.id, {
+      deletedAt: new Date(),
+    })
+    const before = await fetch(`${baseUrl}/api/me`, {
+      headers: { cookie: agent.cookie },
+    })
+    expect(before.status).toBe(200)
+
+    const res = await deleteUser(baseUrl, agent.user.id, admin.cookie)
+    expect(res.status).toBe(404)
+    const after = await fetch(`${baseUrl}/api/me`, {
+      headers: { cookie: agent.cookie },
+    })
+    expect(after.status).toBe(401)
+  })
+
+  test('server code cannot create a session for a deleted user', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-direct')
+    await deleteUser(baseUrl, agent.user.id, admin.cookie)
+
+    // No request context: the session hook still checks.
+    const ctx = await auth.$context
+    await expect(
+      ctx.internalAdapter.createSession(agent.user.id),
+    ).rejects.toThrow('Invalid email or password')
+  })
+
+  test('a deleted user can be neither deleted again nor edited', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'delete-twice')
+    await deleteUser(baseUrl, agent.user.id, admin.cookie)
+
+    expect(
+      (await deleteUser(baseUrl, agent.user.id, admin.cookie)).status,
+    ).toBe(404)
+    const edit = await fetch(`${baseUrl}/api/users/${agent.user.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: admin.cookie },
+      body: JSON.stringify({
+        name: 'Back Again',
+        email: 'delete-twice-agent@example.com',
+      }),
+    })
+    expect(edit.status).toBe(404)
+  })
+})
+
 describe('sign-in rate limit', () => {
   // Better Auth allows 3 sign-in attempts per 10 seconds per client IP.
   // Its in-memory counts are shared by every instance in the process, so each

@@ -94,6 +94,31 @@ describe('UsersPage', () => {
     ).toBeInTheDocument()
   })
 
+  test('agents can be deleted, the admin cannot', () => {
+    renderUsersPage({ users: [admin, agent] })
+
+    const [adminRow, agentRow] = bodyRows()
+    expect(
+      within(agentRow!).getByRole('button', { name: 'Delete Zoe Agent' }),
+    ).toBeInTheDocument()
+    expect(
+      within(adminRow!).queryByRole('button', { name: /delete/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  test("a row's delete button asks to confirm deleting that user", async () => {
+    const user = userEvent.setup()
+    renderUsersPage({ users: [admin, agent] })
+
+    await user.click(
+      within(bodyRows()[1]!).getByRole('button', { name: 'Delete Zoe Agent' }),
+    )
+
+    expect(
+      screen.getByRole('alertdialog', { name: 'Delete user' }),
+    ).toHaveTextContent('Delete Zoe Agent (zoe@example.com)?')
+  })
+
   test("a row's edit button opens a dialog with that user's data", async () => {
     const user = userEvent.setup()
     renderUsersPage({ users: [admin, agent] })

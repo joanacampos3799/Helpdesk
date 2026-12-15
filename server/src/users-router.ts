@@ -10,7 +10,7 @@ import type {
 } from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
 import { requireRole } from './require-auth.ts'
-import { createAgent, listUsers, updateUser } from './users.ts'
+import { createAgent, deleteUser, listUsers, updateUser } from './users.ts'
 
 const EMAIL_TAKEN = 'A user with this email already exists.'
 
@@ -81,6 +81,21 @@ export function createUsersRouter(auth: Auth, requireAuth: RequestHandler) {
 
     const body: UpdateUserResponse = { user: result.user }
     res.json(body)
+  })
+
+  // DELETE /api/users/:id: soft-delete a user (see deleteUser()). The admin
+  // can't be deleted; that is a 400 so the client shows the message.
+  router.delete('/:id', async (req, res) => {
+    const result = await deleteUser(auth, req.params.id)
+    if (!result.ok) {
+      const notFound = result.reason === 'not-found'
+      const body: ApiError = {
+        error: notFound ? 'User not found.' : 'The admin cannot be deleted.',
+      }
+      res.status(notFound ? 404 : 400).json(body)
+      return
+    }
+    res.status(204).end()
   })
 
   return router

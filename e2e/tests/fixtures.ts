@@ -121,6 +121,32 @@ export async function signIn(page: Page, user: TestUser) {
   await expect(welcomeHeading(page, user)).toBeVisible()
 }
 
+/** The alert the login page shows when sign-in fails. */
+export function signInError(page: Page) {
+  return page.getByRole('alert').filter({ hasText: 'Could not sign in' })
+}
+
+/** Signs in through the login page and expects it to fail with the generic message. */
+export async function expectSignInRefused(
+  page: Page,
+  user: Pick<TestUser, 'email' | 'password'>,
+) {
+  await page.goto('/login')
+  await submitLogin(page, user)
+  await expect(signInError(page)).toContainText('Invalid email or password.')
+  await expect(page).toHaveURL('/login')
+}
+
+/** Credentials for a user a test creates itself, unique to that test. */
+export function newUserData(prefix = 'user'): TestUser {
+  const suffix = randomUUID().slice(0, 8)
+  return {
+    name: `E2E ${prefix} ${suffix}`,
+    email: `${prefix}-${suffix}@example.com`,
+    password: `pw-${randomUUID()}`,
+  }
+}
+
 interface Fixtures {
   /** The seeded admin's credentials. */
   admin: TestUser
@@ -128,6 +154,11 @@ interface Fixtures {
   agent: TestUser
   /** Origin of the client the tests run against (Better Auth's trusted origin). */
   appOrigin: string
+  /**
+   * A page in its own signed-out browser context, next to `page`: for signing
+   * in as another user while `page` stays signed in.
+   */
+  otherPage: Page
 }
 
 export const test = base.extend<Fixtures>({
@@ -143,5 +174,13 @@ export const test = base.extend<Fixtures>({
   appOrigin: async ({ baseURL }, provide) => {
     if (!baseURL) throw new Error('baseURL is not set in playwright.config.ts')
     await provide(new URL(baseURL).origin)
+  },
+  otherPage: async ({ browser, baseURL }, provide) => {
+    const context = await browser.newContext({
+      baseURL,
+      storageState: SIGNED_OUT,
+    })
+    await provide(await context.newPage())
+    await context.close()
   },
 })

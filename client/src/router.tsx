@@ -14,7 +14,7 @@ import {
   logoutAction,
   sessionLoader,
 } from '@/routes/auth'
-import { createUserAction, updateUserAction, usersLoader } from '@/routes/users'
+import { createUserAction, userAction, usersLoader } from '@/routes/users'
 
 export const router = createBrowserRouter([
   {
@@ -51,11 +51,12 @@ export const router = createBrowserRouter([
                     loader: usersLoader,
                     action: createUserAction,
                   },
-                  // Action only: the edit dialog submits here. A GET (e.g. a
-                  // typed URL) just goes back to the list.
+                  // Action only: the edit (PATCH) and delete (DELETE)
+                  // dialogs submit here. A GET (e.g. a typed URL) just goes
+                  // back to the list.
                   {
                     path: '/users/:userId',
-                    action: updateUserAction,
+                    action: userAction,
                     loader: () => redirect('/users'),
                   },
                 ],

@@ -106,7 +106,7 @@ export async function createUserAction({
 }
 
 /**
- * Action of the action-only /users/:userId route: changes a user
+ * Action of the /users/:userId route (through `userAction`): changes a user
  * (PATCH /api/users/:id). Without a password the current one is kept.
  */
 export async function updateUserAction({
@@ -124,4 +124,34 @@ export async function updateUserAction({
       password ? { ...details, password } : details,
     ),
   )
+}
+
+/**
+ * Action of the /users/:userId route: soft-deletes the user
+ * (DELETE /api/users/:id). The API refuses the admin with a 400 message.
+ */
+export async function deleteUserAction({
+  request,
+  params,
+}: ActionFunctionArgs): Promise<UserActionData> {
+  return saveUser(request, () =>
+    api.delete(`/users/${encodeURIComponent(params.userId ?? '')}`),
+  )
+}
+
+/**
+ * The /users/:userId route's one action: the edit form submits with PATCH,
+ * the delete dialog with DELETE.
+ */
+export async function userAction(
+  args: ActionFunctionArgs,
+): Promise<UserActionData> {
+  switch (args.request.method.toUpperCase()) {
+    case 'PATCH':
+      return updateUserAction(args)
+    case 'DELETE':
+      return deleteUserAction(args)
+    default:
+      throw new Response('Method not allowed', { status: 405 })
+  }
 }

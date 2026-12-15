@@ -68,7 +68,7 @@ export function UserForm({
     return fetcher.submit(
       password ? { name, email, password } : { name, email },
       {
-        method: 'post',
+        method: editing ? 'patch' : 'post',
         action: editing ? `/users/${encodeURIComponent(user.id)}` : '/users',
       },
     )

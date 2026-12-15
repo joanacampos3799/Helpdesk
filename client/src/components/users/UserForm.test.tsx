@@ -294,9 +294,10 @@ describe('UserForm: edit', () => {
     expect(action).toHaveBeenCalledTimes(1)
     // The stub action is typed without arguments; read what the router passed.
     const [args] = action.mock.calls[0] as unknown as [
-      { params: { userId: string } },
+      { request: Request; params: { userId: string } },
     ]
-    const { params } = args
+    const { request, params } = args
+    expect(request.method).toBe('PATCH')
     expect(params.userId).toBe('user-agent')
     // No password field at all, so the action and API leave it alone.
     expect(await submittedFields(action)).toEqual({

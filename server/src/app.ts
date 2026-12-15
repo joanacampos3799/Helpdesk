@@ -78,7 +78,8 @@ export function createApp({
     res.json(body)
   })
 
-  // Admin-only user management (GET, POST /api/users; PATCH /api/users/:id).
+  // Admin-only user management (GET, POST /api/users; PATCH, DELETE
+  // /api/users/:id).
   app.use('/api/users', createUsersRouter(auth, requireAuth))
 
   // Unknown API routes return JSON instead of Express's default HTML page.

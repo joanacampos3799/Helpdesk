@@ -34,6 +34,7 @@ Goal: the admin can log in and create agents; nobody can sign themselves up.
 - [x] 1.9 Build the app layout: navigation, current user, logout
 - [x] 1.10 Build the admin Users page: list users (`GET /api/users`, admin only; table at `/users`)
 - [x] 1.11 Add "Create agent" API and form (name, email, temporary password): `POST /api/users` (admin only) and the "Create user" dialog on `/users`
+- [x] 1.11b Delete users from the Users page: soft delete (`deletedAt`, email freed for reuse), confirmation dialog, admin cannot be deleted (`DELETE /api/users/:id`)
 - [ ] 1.12 Add deactivate / reactivate agent, which also ends their sessions (needs its own column on the user, e.g. `active`)
 - [ ] 1.13 Add change password for the logged-in user
 - [ ] 1.14 Add a scheduled job to delete expired sessions (can wait until pg-boss is added in Phase 3)

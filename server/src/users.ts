@@ -55,7 +55,9 @@ export async function listUsers(auth: Auth): Promise<UserListItem[]> {
     field: 'name',
     direction: 'asc',
   })
-  return users.map(toUserListItem)
+  // Deleted users are left out here rather than in the query: the in-memory
+  // test adapter can't reliably match a missing (null) field.
+  return users.filter((user) => !isDeleted(user)).map(toUserListItem)
 }
 
 /**
@@ -96,7 +98,8 @@ export async function updateUser(
 ): Promise<UpdateUserResult> {
   const ctx = await auth.$context
   const existing = await ctx.internalAdapter.findUserById(id)
-  if (!existing) return { ok: false, reason: 'not-found' }
+  if (!existing || isDeleted(existing))
+    return { ok: false, reason: 'not-found' }
 
   const other = await ctx.internalAdapter.findUserByEmail(email)
   if (other && other.user.id !== id) return { ok: false, reason: 'email-taken' }
@@ -133,6 +136,52 @@ export async function updateUser(
   }
 
   return { ok: true, user: toUserListItem(user ?? existing) }
+}
+
+export type DeleteUserResult =
+  { ok: true } | { ok: false; reason: 'not-found' | 'admin' }
+
+/**
+ * Soft-deletes a user for the admin's "Delete user" button. The row stays
+ * (records such as tickets will keep pointing to it), but:
+ * - `deletedAt` is set, so the user leaves the list and can't get a session
+ *   (see the session hook in auth.ts);
+ * - the email is replaced by a placeholder built from the id (stored in
+ *   lower case, like every email; still unique in practice) that can't receive mail,
+ *   so the address can be given to a new user; the original is kept in
+ *   `deletedEmail`;
+ * - all of the user's sessions end at once.
+ * The admin can't be deleted. Never delete user rows directly.
+ */
+export async function deleteUser(
+  auth: Auth,
+  id: string,
+): Promise<DeleteUserResult> {
+  const ctx = await auth.$context
+  const user = await ctx.internalAdapter.findUserById(id)
+  if (!user) return { ok: false, reason: 'not-found' }
+  if (isDeleted(user)) {
+    // Already deleted, but an earlier delete may have failed after marking
+    // the user and before ending their sessions: end them again so a retry
+    // repairs it.
+    await ctx.internalAdapter.deleteUserSessions(id)
+    return { ok: false, reason: 'not-found' }
+  }
+  if ((user as { role?: string }).role === Role.Admin) {
+    return { ok: false, reason: 'admin' }
+  }
+
+  await ctx.internalAdapter.updateUser(id, {
+    deletedAt: new Date(),
+    deletedEmail: user.email,
+    email: `deleted+${id}@deleted.invalid`,
+  })
+  await ctx.internalAdapter.deleteUserSessions(id)
+  return { ok: true }
+}
+
+function isDeleted(user: object) {
+  return Boolean((user as { deletedAt?: Date | null }).deletedAt)
 }
 
 /** Only the fields the user list shows (never password hashes). */

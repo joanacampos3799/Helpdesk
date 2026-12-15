@@ -119,15 +119,14 @@ Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, an
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.
-- End-to-end tests: Playwright in `e2e/` (config `e2e/playwright.config.ts`, tests in `e2e/tests/`, Chromium only). Playwright runs on Node (its supported runtime); the app it starts runs on Bun. `bun run test` does not run them (the e2e script is named `e2e`, not `test`).
-  - They run against their own stack, started by Playwright's `webServer`: the API on port 3001 with `server/.env.e2e` (loaded with `bun --env-file`, so `server/.env` is never read), and the client on port 5174 with `API_URL` pointing its `/api` proxy at that API. `bun run dev` (3000/5173) can keep running alongside.
-  - Separate database `helpdesk_test`. Before the API starts, `bun run e2e:reset` (`server/src/reset-test-db.ts`) drops it, re-applies all migrations and runs the seed, so every run starts from just the admin in `SEED_EMAIL` / `SEED_PASSWORD` of `server/.env.e2e`. It refuses any database whose name doesn't end in `_test`. Tests create any other data they need.
-  - One worker, since all tests share the database.
-  - Setup: copy `server/.env.e2e.example` to `server/.env.e2e` and fill in the credentials and secret; install the browser once with `bunx playwright install chromium` from `e2e/`. Don't name it `.env.test`: `bun test` loads that automatically.
-  - Prisma refuses `migrate reset` when it detects an AI agent, unless the user consents: an agent must ask before running `test:e2e` or `e2e:reset`.
+- End-to-end tests: Playwright in `e2e/`. How the e2e stack and tests work is in `.claude/agents/e2e-test-writer.md`. `bun run test` doesn't run them. Running `test:e2e` or `e2e:reset` wipes the `helpdesk_test` database, and Prisma refuses that from an AI agent without the user's consent: always ask first.
+- Writing e2e tests: delegate to the `e2e-test-writer` subagent (Agent tool, `subagent_type: "e2e-test-writer"`) rather than writing them in the main conversation. Use it when the user asks for e2e, browser or Playwright tests, or when an implementation-plan task asks for end-to-end tests of a flow.
+  - In the prompt, say what to cover: the flow or page, its routes, which roles can and can't use it, and the expected results (redirects, messages, API refusals). Name files that changed if the tests are for new work. The subagent starts without this conversation's context.
+  - If the user has agreed to the test database being reset, quote their consent message exactly in the prompt, so the subagent can run the tests. Otherwise it writes and checks them but doesn't run them, and returns the command to run.
+  - When it reports back: tell the user which tests were added and what they cover, whether they ran and passed, and any app bugs it found. Check any seed changes it made to `server/src/reset-test-db.ts` and `server/.env.e2e.example`. If it added new e2e credentials, remind the user to add them to their own `server/.env.e2e`.
+  - Don't change app code to make a failing e2e test pass without the user agreeing that the app, not the test, is wrong.
 - Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node. (Only exception: the Playwright runner itself runs on Node, started through `bun run test:e2e`.)
 - Security reviews: the `security-reviewer` subagent (`.claude/agents/security-reviewer.md`) is read-only and reports findings by severity. Use it before merging changes to auth, roles, API routes, email ingestion or AI features. Open items from the last review are task 1.17 in `implementation-plan.md`.
-
 ## Local environment
 
 - Client dev server: port 5173 (Vite moves to the next free port if it is taken, but then sign-in fails with "Invalid origin" unless `CLIENT_ORIGIN` matches the port). API: port 3000. The client proxies `/api` to the API in development.

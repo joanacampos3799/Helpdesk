@@ -2,7 +2,7 @@ import type { ComponentType } from 'react'
 import { render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import type { ActionFunction } from 'react-router'
+import type { ActionFunction, RouteObject } from 'react-router'
 import { Role } from '@helpdesk/shared'
 import { APP_ROUTE_ID } from '@/routes/auth'
 import type { Session } from '@/routes/auth'
@@ -33,6 +33,11 @@ export interface RenderWithQueryOptions {
    * e.g. a `vi.fn()` that returns what the real action would.
    */
   action?: ActionFunction
+  /**
+   * Other routes beside the page, e.g. an action-only route a form submits
+   * to: `[{ path: '/users/:userId', action: vi.fn(...) }]`.
+   */
+  routes?: RouteObject[]
 }
 
 /**
@@ -46,7 +51,13 @@ export interface RenderWithQueryOptions {
  */
 export function renderWithQuery(
   Component: ComponentType,
-  { path = '/', user = testAdmin, seed, action }: RenderWithQueryOptions = {},
+  {
+    path = '/',
+    user = testAdmin,
+    seed,
+    action,
+    routes = [],
+  }: RenderWithQueryOptions = {},
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
@@ -61,7 +72,7 @@ export function renderWithQuery(
         // Only if the router revalidates (after an action); the first render
         // uses hydrationData.
         loader: () => session,
-        children: [{ path, Component, action }],
+        children: [{ path, Component, action }, ...routes],
       },
     ],
     {

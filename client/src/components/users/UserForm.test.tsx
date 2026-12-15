@@ -1,34 +1,35 @@
 import { describe, expect, test, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { PASSWORD_MAX_LENGTH } from '@helpdesk/shared'
-import type { CreateUserActionData } from '@/routes/users'
+import { PASSWORD_MAX_LENGTH, Role } from '@helpdesk/shared'
+import type { UserListItem } from '@helpdesk/shared'
+import type { UserActionData } from '@/routes/users'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { renderWithQuery } from '@/test/render'
-import { CreateUserForm } from './CreateUserForm'
+import { UserForm } from './UserForm'
 
-type Action = () => Promise<CreateUserActionData>
+type Action = () => Promise<UserActionData>
 
 /**
  * The form on /users, in an open dialog (its Cancel button and footer need
- * one), with `action` as the route's action and `onCreated` as a mock.
+ * one), with `action` as the route's action and `onSaved` as a mock.
  */
 function renderForm(action: Action = async () => ({ ok: true })) {
   const user = userEvent.setup()
-  const onCreated = vi.fn()
+  const onSaved = vi.fn()
   const actionMock = vi.fn(action)
   function FormInDialog() {
     return (
       <Dialog open>
         <DialogContent>
           <DialogTitle>Create user</DialogTitle>
-          <CreateUserForm onCreated={onCreated} />
+          <UserForm onSaved={onSaved} />
         </DialogContent>
       </Dialog>
     )
   }
   renderWithQuery(FormInDialog, { path: '/users', action: actionMock })
-  return { user, onCreated, action: actionMock }
+  return { user, onSaved, action: actionMock }
 }
 
 async function fillForm(
@@ -54,7 +55,7 @@ async function submittedFields(action: ReturnType<typeof vi.fn>) {
   return Object.fromEntries(await request.formData())
 }
 
-describe('CreateUserForm', () => {
+describe('UserForm: create', () => {
   test('shows empty name, email and password fields', () => {
     renderForm()
 
@@ -181,13 +182,13 @@ describe('CreateUserForm', () => {
     ).not.toBeInTheDocument()
   })
 
-  test('submits the values, with the name trimmed, and calls onCreated', async () => {
-    const { user, action, onCreated } = renderForm()
+  test('submits the values, with the name trimmed, and calls onSaved', async () => {
+    const { user, action, onSaved } = renderForm()
 
     await fillForm(user, { name: '  New Agent  ' })
     await user.click(submitButton())
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(action).toHaveBeenCalledTimes(1)
     expect(await submittedFields(action)).toEqual({
       name: 'New Agent',
@@ -197,7 +198,7 @@ describe('CreateUserForm', () => {
   })
 
   test('disables the button and shows progress while submitting', async () => {
-    let finish: (data: CreateUserActionData) => void = () => {}
+    let finish: (data: UserActionData) => void = () => {}
     const { user } = renderForm(
       () => new Promise((resolve) => (finish = resolve)),
     )
@@ -213,8 +214,8 @@ describe('CreateUserForm', () => {
     expect(submitButton()).toBeEnabled()
   })
 
-  test('shows the error from the action and does not call onCreated', async () => {
-    const { user, onCreated } = renderForm(async () => ({
+  test('shows the error from the action and does not call onSaved', async () => {
+    const { user, onSaved } = renderForm(async () => ({
       ok: false,
       error: 'A user with this email already exists.',
     }))
@@ -226,8 +227,138 @@ describe('CreateUserForm', () => {
       await screen.findByText('A user with this email already exists.'),
     ).toBeInTheDocument()
     expect(screen.getByText('Could not create the user')).toBeInTheDocument()
-    expect(onCreated).not.toHaveBeenCalled()
+    expect(onSaved).not.toHaveBeenCalled()
     // The values stay, so they can be corrected.
     expect(screen.getByLabelText('Email')).toHaveValue('new-agent@example.com')
+  })
+})
+
+describe('UserForm: edit', () => {
+  const agent: UserListItem = {
+    id: 'user-agent',
+    name: 'Zoe Agent',
+    email: 'zoe@example.com',
+    role: Role.Agent,
+    createdAt: '2026-12-10T15:30:00.000Z',
+  }
+
+  /**
+   * The form for `agent`, in an open dialog. `action` is the
+   * /users/:userId route's action, where the form submits.
+   */
+  function renderEditForm(action: Action = async () => ({ ok: true })) {
+    const user = userEvent.setup()
+    const onSaved = vi.fn()
+    const actionMock = vi.fn(action)
+    function FormInDialog() {
+      return (
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Edit user</DialogTitle>
+            <UserForm user={agent} onSaved={onSaved} />
+          </DialogContent>
+        </Dialog>
+      )
+    }
+    renderWithQuery(FormInDialog, {
+      path: '/users',
+      routes: [{ path: '/users/:userId', action: actionMock }],
+    })
+    return { user, onSaved, action: actionMock }
+  }
+
+  function saveButton() {
+    return screen.getByRole('button', { name: /save changes|saving/i })
+  }
+
+  test("starts with the user's name and email and an empty password", () => {
+    renderEditForm()
+
+    expect(screen.getByLabelText('Name')).toHaveValue('Zoe Agent')
+    expect(screen.getByLabelText('Email')).toHaveValue('zoe@example.com')
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(
+      'Leave empty to keep the current password.',
+    )
+    expect(saveButton()).toHaveTextContent('Save changes')
+  })
+
+  test('saves without a password, which keeps the current one', async () => {
+    const { user, action, onSaved } = renderEditForm()
+
+    await user.clear(screen.getByLabelText('Name'))
+    await user.type(screen.getByLabelText('Name'), 'Zoe Renamed')
+    await user.click(saveButton())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(action).toHaveBeenCalledTimes(1)
+    // The stub action is typed without arguments; read what the router passed.
+    const [args] = action.mock.calls[0] as unknown as [
+      { params: { userId: string } },
+    ]
+    const { params } = args
+    expect(params.userId).toBe('user-agent')
+    // No password field at all, so the action and API leave it alone.
+    expect(await submittedFields(action)).toEqual({
+      name: 'Zoe Renamed',
+      email: 'zoe@example.com',
+    })
+  })
+
+  test('sends a new password when one is typed', async () => {
+    const { user, action } = renderEditForm()
+
+    await user.type(screen.getByLabelText('Password'), 'a-new-password')
+    await user.click(saveButton())
+
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(1))
+    expect(await submittedFields(action)).toEqual({
+      name: 'Zoe Agent',
+      email: 'zoe@example.com',
+      password: 'a-new-password',
+    })
+  })
+
+  test('a new password still needs at least 8 characters', async () => {
+    const { user, action } = renderEditForm()
+
+    await user.type(screen.getByLabelText('Password'), '1234567')
+    await user.click(saveButton())
+
+    expect(
+      await screen.findByText('Password must be at least 8 characters.'),
+    ).toBeInTheDocument()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  test('validates the name and email as when creating', async () => {
+    const { user, action } = renderEditForm()
+
+    await user.clear(screen.getByLabelText('Name'))
+    await user.type(screen.getByLabelText('Name'), 'Zo')
+    await user.clear(screen.getByLabelText('Email'))
+    await user.type(screen.getByLabelText('Email'), 'nope')
+    await user.click(saveButton())
+
+    expect(
+      await screen.findByText('Name must be at least 3 characters.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  test('shows the error from the action and does not call onSaved', async () => {
+    const { user, onSaved } = renderEditForm(async () => ({
+      ok: false,
+      error: 'A user with this email already exists.',
+    }))
+
+    await user.click(saveButton())
+
+    expect(
+      await screen.findByText('A user with this email already exists.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Could not save the user')).toBeInTheDocument()
+    expect(onSaved).not.toHaveBeenCalled()
   })
 })

@@ -2,16 +2,16 @@ import { describe, expect, test } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ActionFunction } from 'react-router'
-import type { CreateUserActionData } from '@/routes/users'
+import type { UserActionData } from '@/routes/users'
 import { renderWithQuery } from '@/test/render'
 import { CreateUserDialog } from './CreateUserDialog'
 
 // The form's own behaviour (validation, submitted values, errors) is tested
-// in CreateUserForm.test.tsx; these tests cover the dialog around it.
+// in UserForm.test.tsx; these tests cover the dialog around it.
 
 /** The dialog on /users, whose action is `action` (default: always succeeds). */
 function renderDialog(
-  action: ActionFunction = async (): Promise<CreateUserActionData> => ({
+  action: ActionFunction = async (): Promise<UserActionData> => ({
     ok: true,
   }),
 ) {
@@ -54,7 +54,7 @@ describe('CreateUserDialog', () => {
   })
 
   test('stays open when creating fails', async () => {
-    const { user } = renderDialog(async (): Promise<CreateUserActionData> => ({
+    const { user } = renderDialog(async (): Promise<UserActionData> => ({
       ok: false,
       error: 'A user with this email already exists.',
     }))

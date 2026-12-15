@@ -1,5 +1,9 @@
 import { Role } from '@helpdesk/shared'
-import type { CreateUserRequest, UserListItem } from '@helpdesk/shared'
+import type {
+  CreateUserRequest,
+  UpdateUserRequest,
+  UserListItem,
+} from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
 
 export interface NewCredentialUser {
@@ -72,6 +76,63 @@ export async function createAgent(
     role: Role.Agent,
   })
   return toUserListItem(user)
+}
+
+export type UpdateUserResult =
+  | { ok: true; user: UserListItem }
+  | { ok: false; reason: 'not-found' | 'email-taken' }
+
+/**
+ * Changes a user's name and email for the admin's "Edit user" form, and their
+ * password if one is given. A new password ends all of the user's sessions,
+ * except `keepSessionToken` (the admin's own, when they edit themselves), so
+ * whoever knew the old password is signed out. The role never changes here.
+ */
+export async function updateUser(
+  auth: Auth,
+  id: string,
+  { name, email, password }: UpdateUserRequest,
+  { keepSessionToken }: { keepSessionToken?: string } = {},
+): Promise<UpdateUserResult> {
+  const ctx = await auth.$context
+  const existing = await ctx.internalAdapter.findUserById(id)
+  if (!existing) return { ok: false, reason: 'not-found' }
+
+  const other = await ctx.internalAdapter.findUserByEmail(email)
+  if (other && other.user.id !== id) return { ok: false, reason: 'email-taken' }
+
+  const user = await ctx.internalAdapter.updateUser(id, { name, email })
+
+  if (password) {
+    const hash = await ctx.password.hash(password)
+    const accounts = await ctx.internalAdapter.findAccounts(id)
+    // updatePassword() only writes the credential account whose accountId is
+    // the user's id (as createCredentialUser links it); match exactly that, so
+    // a password change can never report success without happening.
+    const hasCredential = accounts.some(
+      (account) =>
+        account.providerId === 'credential' && account.accountId === id,
+    )
+    if (hasCredential) {
+      await ctx.internalAdapter.updatePassword(id, hash)
+    } else {
+      // No credential account (creation failed halfway): add one.
+      await ctx.internalAdapter.linkAccount({
+        userId: id,
+        providerId: 'credential',
+        accountId: id,
+        password: hash,
+      })
+    }
+
+    const sessions = await ctx.internalAdapter.listSessions(id)
+    const tokens = sessions
+      .map((session) => session.token)
+      .filter((token) => token !== keepSessionToken)
+    if (tokens.length > 0) await ctx.internalAdapter.deleteSessions(tokens)
+  }
+
+  return { ok: true, user: toUserListItem(user ?? existing) }
 }
 
 /** Only the fields the user list shows (never password hashes). */

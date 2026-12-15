@@ -1,5 +1,6 @@
 import { Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
+import { EditUserDialog } from '@/components/users/EditUserDialog'
 import { Badge } from '@/components/ui/badge'
 import {
   Table,
@@ -32,13 +33,16 @@ export function UsersTable({
             <TableHead>Email</TableHead>
             <TableHead>Role</TableHead>
             <TableHead>Created</TableHead>
+            <TableHead className="w-0 text-right">
+              <span className="sr-only">Actions</span>
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {users.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={4}
+                colSpan={5}
                 className="h-24 text-center text-muted-foreground"
               >
                 No users yet.
@@ -65,6 +69,9 @@ export function UsersTable({
                   <time dateTime={user.createdAt}>
                     {dateFormat.format(new Date(user.createdAt))}
                   </time>
+                </TableCell>
+                <TableCell className="text-right">
+                  <EditUserDialog user={user} />
                 </TableCell>
               </TableRow>
             ))

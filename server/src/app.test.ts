@@ -6,6 +6,7 @@ import type {
   CreateUserResponse,
   HealthResponse,
   MeResponse,
+  UpdateUserResponse,
   UsersResponse,
 } from '@helpdesk/shared'
 import { memoryAdapter } from 'better-auth/adapters/memory'
@@ -397,6 +398,244 @@ describe('POST /api/users', () => {
     expect(await res.json()).toEqual({
       error: 'A user with this email already exists.',
     })
+  })
+})
+
+describe('PATCH /api/users/:id', () => {
+  function patchUser(
+    baseUrl: string,
+    id: string,
+    body: unknown,
+    cookie?: string,
+  ) {
+    return fetch(`${baseUrl}/api/users/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        ...(cookie && { cookie }),
+      },
+      body: JSON.stringify(body),
+    })
+  }
+
+  function signIn(baseUrl: string, email: string, pass: string) {
+    return fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: pass }),
+    })
+  }
+
+  function me(baseUrl: string, cookie: string) {
+    return fetch(`${baseUrl}/api/me`, { headers: { cookie } })
+  }
+
+  /** An admin and an agent, both signed in, with distinct emails per test. */
+  async function adminAndAgent(baseUrl: string, prefix: string) {
+    const admin = await createUserAndSignIn(baseUrl, {
+      email: `${prefix}-admin@example.com`,
+      name: 'Edit Admin',
+      role: Role.Admin,
+    })
+    const agent = await createUserAndSignIn(baseUrl, {
+      email: `${prefix}-agent@example.com`,
+      name: 'Edit Agent',
+    })
+    return { admin, agent }
+  }
+
+  test('returns 401 without a session', async () => {
+    const baseUrl = await start(databaseUp)
+    const res = await patchUser(baseUrl, 'any-id', {
+      name: 'Someone',
+      email: 'someone@example.com',
+    })
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'Not authenticated' })
+  })
+
+  test('returns 403 for an agent', async () => {
+    const baseUrl = await start(databaseUp)
+    const { agent } = await adminAndAgent(baseUrl, 'edit-403')
+    const res = await patchUser(
+      baseUrl,
+      agent.user.id,
+      { name: 'Promoted Me', email: 'edit-403-agent@example.com' },
+      agent.cookie,
+    )
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+  })
+
+  test('returns 404 for an unknown user', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin } = await adminAndAgent(baseUrl, 'edit-404')
+    const res = await patchUser(
+      baseUrl,
+      'no-such-user',
+      { name: 'Nobody', email: 'nobody@example.com' },
+      admin.cookie,
+    )
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'User not found.' })
+  })
+
+  test('changes name and email and keeps the password and sessions without one', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'edit-details')
+
+    const res = await patchUser(
+      baseUrl,
+      agent.user.id,
+      {
+        name: 'Renamed Agent',
+        email: 'Edit-Renamed@Example.com',
+        password: '',
+      },
+      admin.cookie,
+    )
+    expect(res.status).toBe(200)
+    const { user } = (await res.json()) as UpdateUserResponse
+    expect(user).toMatchObject({
+      id: agent.user.id,
+      name: 'Renamed Agent',
+      email: 'edit-renamed@example.com',
+      role: Role.Agent,
+    })
+
+    const list = await fetch(`${baseUrl}/api/users`, {
+      headers: { cookie: admin.cookie },
+    })
+    const { users } = (await list.json()) as UsersResponse
+    expect(users).toContainEqual(user)
+
+    // Same password, new email; the agent's session still works.
+    expect((await me(baseUrl, agent.cookie)).status).toBe(200)
+    expect(
+      (await signIn(baseUrl, 'edit-renamed@example.com', password)).status,
+    ).toBe(200)
+  })
+
+  test('a new password replaces the old one and signs the user out', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'edit-pass')
+
+    const res = await patchUser(
+      baseUrl,
+      agent.user.id,
+      {
+        name: 'Edit Agent',
+        email: 'edit-pass-agent@example.com',
+        password: 'a-brand-new-password',
+      },
+      admin.cookie,
+    )
+    expect(res.status).toBe(200)
+
+    expect((await me(baseUrl, agent.cookie)).status).toBe(401)
+    expect(
+      (await signIn(baseUrl, 'edit-pass-agent@example.com', password)).status,
+    ).toBe(401)
+    expect(
+      (
+        await signIn(
+          baseUrl,
+          'edit-pass-agent@example.com',
+          'a-brand-new-password',
+        )
+      ).status,
+    ).toBe(200)
+    // Other users' sessions are untouched.
+    expect((await me(baseUrl, admin.cookie)).status).toBe(200)
+  })
+
+  test('an admin who changes their own password stays signed in', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin } = await adminAndAgent(baseUrl, 'edit-self')
+
+    const res = await patchUser(
+      baseUrl,
+      admin.user.id,
+      {
+        name: 'Edit Admin',
+        email: 'edit-self-admin@example.com',
+        password: 'my-new-admin-password',
+      },
+      admin.cookie,
+    )
+    expect(res.status).toBe(200)
+    const meRes = await me(baseUrl, admin.cookie)
+    expect(meRes.status).toBe(200)
+    expect(((await meRes.json()) as MeResponse).user.role).toBe(Role.Admin)
+  })
+
+  test('returns 409 when another user has the email, but not for their own', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'edit-dup')
+
+    const taken = await patchUser(
+      baseUrl,
+      agent.user.id,
+      { name: 'Edit Agent', email: 'EDIT-DUP-ADMIN@example.com' },
+      admin.cookie,
+    )
+    expect(taken.status).toBe(409)
+    expect(await taken.json()).toEqual({
+      error: 'A user with this email already exists.',
+    })
+
+    const own = await patchUser(
+      baseUrl,
+      agent.user.id,
+      { name: 'Edit Agent', email: 'EDIT-DUP-AGENT@example.com' },
+      admin.cookie,
+    )
+    expect(own.status).toBe(200)
+  })
+
+  test('returns 400 for invalid details', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'edit-invalid')
+    const valid = {
+      name: 'Edit Agent',
+      email: 'edit-invalid-agent@example.com',
+    }
+
+    const cases: [unknown, string][] = [
+      [{ ...valid, name: 'Al' }, 'Name must be at least 3 characters.'],
+      [{ ...valid, email: 'nope' }, 'Enter a valid email address.'],
+      [
+        { ...valid, password: '1234567' },
+        'Password must be at least 8 characters.',
+      ],
+    ]
+    for (const [body, error] of cases) {
+      const res = await patchUser(baseUrl, agent.user.id, body, admin.cookie)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error })
+    }
+  })
+
+  test('ignores a role in the body', async () => {
+    const baseUrl = await start(databaseUp)
+    const { admin, agent } = await adminAndAgent(baseUrl, 'edit-role')
+
+    const res = await patchUser(
+      baseUrl,
+      agent.user.id,
+      {
+        name: 'Edit Agent',
+        email: 'edit-role-agent@example.com',
+        role: Role.Admin,
+      },
+      admin.cookie,
+    )
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as UpdateUserResponse).user.role).toBe(
+      Role.Agent,
+    )
+    const meRes = await me(baseUrl, agent.cookie)
+    expect(((await meRes.json()) as MeResponse).user.role).toBe(Role.Agent)
   })
 })
 

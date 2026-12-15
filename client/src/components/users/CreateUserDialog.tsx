@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { PlusIcon } from 'lucide-react'
-import { CreateUserForm } from '@/components/users/CreateUserForm'
+import { UserForm } from '@/components/users/UserForm'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -35,7 +35,7 @@ export function CreateUserDialog() {
           </DialogDescription>
         </DialogHeader>
         {/* Unmounted while closed, so each opening starts with an empty form. */}
-        <CreateUserForm onCreated={() => setOpen(false)} />
+        <UserForm onSaved={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   )

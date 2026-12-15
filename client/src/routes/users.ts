@@ -1,10 +1,12 @@
 import { queryOptions } from '@tanstack/react-query'
 import axios from 'axios'
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
-import { createUserSchema } from '@helpdesk/shared'
+import type * as z from 'zod'
+import { createUserSchema, updateUserSchema } from '@helpdesk/shared'
 import type {
   ApiError,
   CreateUserResponse,
+  UpdateUserResponse,
   UsersResponse,
 } from '@helpdesk/shared'
 import { api, throwRouteError } from '@/lib/api'
@@ -31,49 +33,95 @@ export async function usersLoader({ request }: LoaderFunctionArgs) {
   return null
 }
 
-export type CreateUserActionData = { ok: true } | { ok: false; error: string }
+/** What the create and edit actions return to the user form's fetcher. */
+export type UserActionData = { ok: true } | { ok: false; error: string }
+
+/** The form's fields; a field the form didn't send is `undefined`. */
+function userFields(form: FormData) {
+  const field = (name: string) => {
+    const value = form.get(name)
+    return typeof value === 'string' ? value : undefined
+  }
+  return {
+    name: field('name'),
+    email: field('email'),
+    password: field('password'),
+  }
+}
+
+/** The form's first validation message, for fields the schema rejected. */
+function invalidFields(error: z.ZodError): UserActionData {
+  return {
+    ok: false,
+    error: error.issues[0]?.message ?? 'Check the user details.',
+  }
+}
 
 /**
- * Action of the /users page: creates an agent (POST /api/users), then
- * refetches the user list so the new user shows. The dialog submits here with
- * a fetcher and closes itself when `ok` is true.
+ * Sends a user change to the API, then refetches the user list so the page
+ * shows it. 400 (invalid details), 404 (user gone) and 409 (email taken) come
+ * back as the API's message for the form; 401 and 403 go to login or home,
+ * anything else to the error page.
  */
-export async function createUserAction({
-  request,
-}: ActionFunctionArgs): Promise<CreateUserActionData> {
-  const form = await request.formData()
-  // The form validates first with the same schema (from @helpdesk/shared,
-  // which the server uses too); this catches submissions that skipped it.
-  const parsed = createUserSchema.safeParse({
-    name: form.get('name'),
-    email: form.get('email'),
-    password: form.get('password'),
-  })
-  if (!parsed.success) {
-    return {
-      ok: false,
-      error: parsed.error.issues[0]?.message ?? 'Check the user details.',
-    }
-  }
-
+async function saveUser(
+  request: Request,
+  send: () => Promise<unknown>,
+): Promise<UserActionData> {
   try {
-    await api.post<CreateUserResponse>('/users', parsed.data)
+    await send()
   } catch (error) {
-    // 400 (invalid details) and 409 (email taken): show the API's message.
     const status = axios.isAxiosError(error) ? error.response?.status : null
     if (
       axios.isAxiosError<ApiError>(error) &&
-      (status === 400 || status === 409)
+      (status === 400 || status === 404 || status === 409)
     ) {
       return {
         ok: false,
-        error: error.response?.data?.error ?? 'Could not create the user.',
+        error: error.response?.data?.error ?? 'Could not save the user.',
       }
     }
-    // 401 → login, 403 → home, anything else → error page.
     throwRouteError(error, request)
   }
 
   await queryClient.invalidateQueries({ queryKey: usersQuery.queryKey })
   return { ok: true }
+}
+
+/**
+ * Action of the /users page: creates an agent (POST /api/users). The create
+ * dialog submits here with a fetcher and closes itself when `ok` is true.
+ */
+export async function createUserAction({
+  request,
+}: ActionFunctionArgs): Promise<UserActionData> {
+  // The form validates first with the same schema (from @helpdesk/shared,
+  // which the server uses too); this catches submissions that skipped it.
+  const parsed = createUserSchema.safeParse(
+    userFields(await request.formData()),
+  )
+  if (!parsed.success) return invalidFields(parsed.error)
+  return saveUser(request, () =>
+    api.post<CreateUserResponse>('/users', parsed.data),
+  )
+}
+
+/**
+ * Action of the action-only /users/:userId route: changes a user
+ * (PATCH /api/users/:id). Without a password the current one is kept.
+ */
+export async function updateUserAction({
+  request,
+  params,
+}: ActionFunctionArgs): Promise<UserActionData> {
+  const parsed = updateUserSchema.safeParse(
+    userFields(await request.formData()),
+  )
+  if (!parsed.success) return invalidFields(parsed.error)
+  const { password, ...details } = parsed.data
+  return saveUser(request, () =>
+    api.patch<UpdateUserResponse>(
+      `/users/${encodeURIComponent(params.userId ?? '')}`,
+      password ? { ...details, password } : details,
+    ),
+  )
 }

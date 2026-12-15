@@ -78,7 +78,37 @@ describe('UsersPage', () => {
     const headers = screen
       .getAllByRole('columnheader')
       .map((header) => header.textContent)
-    expect(headers).toEqual(['Name', 'Email', 'Role', 'Created'])
+    // "Actions" is for screen readers only; the column holds the edit buttons.
+    expect(headers).toEqual(['Name', 'Email', 'Role', 'Created', 'Actions'])
+  })
+
+  test('each row has an edit button named after its user', () => {
+    renderUsersPage({ users: [admin, agent] })
+
+    const [adminRow, agentRow] = bodyRows()
+    expect(
+      within(adminRow!).getByRole('button', { name: 'Edit Amy Admin' }),
+    ).toBeInTheDocument()
+    expect(
+      within(agentRow!).getByRole('button', { name: 'Edit Zoe Agent' }),
+    ).toBeInTheDocument()
+  })
+
+  test("a row's edit button opens a dialog with that user's data", async () => {
+    const user = userEvent.setup()
+    renderUsersPage({ users: [admin, agent] })
+
+    const agentRow = bodyRows()[1]!
+    await user.click(
+      within(agentRow).getByRole('button', { name: 'Edit Zoe Agent' }),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit user' })
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Zoe Agent')
+    expect(within(dialog).getByLabelText('Email')).toHaveValue(
+      'zoe@example.com',
+    )
+    expect(within(dialog).getByLabelText('Password')).toHaveValue('')
   })
 
   test('keeps the order the API sends (sorted by name)', () => {

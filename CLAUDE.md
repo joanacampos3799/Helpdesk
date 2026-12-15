@@ -70,7 +70,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 
 - `admin` and `agent`, stored in `user.role` (Prisma `enum Role`, default `agent`). Declared in `createAuth()` as a user additional field with `input: false`, so it is on `session.user` / `res.locals.user` and no auth endpoint accepts it from the client (a test covers this).
 - The values must match in four places: the Prisma enum, the `Role` const object in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/lib/auth-client.ts`. In code use `Role.Admin` / `Role.Agent`, never string literals.
-- Change a user's role only from server code (Prisma or the internal adapter). The seed creates the first admin, or promotes the `SEED_EMAIL` user if they already exist.
+- Change a user's role only from server code (Prisma or the internal adapter). There is exactly **one admin**. The seed creates them, or promotes the `SEED_EMAIL` user if they already exist; if a different user is already the admin it refuses, changes nothing and exits 1 (e.g. after the admin changed their email in the app: set `SEED_EMAIL` to their new email). Nothing in the app or API can make someone an admin.
 
 ### Protecting API routes
 
@@ -79,7 +79,8 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 - User endpoints live in their own Express router: `createUsersRouter(auth, requireAuth)` in `server/src/users-router.ts`, mounted at `/api/users` by `createApp()`. The router applies `requireAuth` and `requireRole(Role.Admin)` to all its routes; the logic behind them (`listUsers`, `createAgent`) is in `server/src/users.ts`. Add new `/api/users/...` endpoints there. Group other features the same way (one `<feature>-router.ts` per resource, mounted in `createApp()`).
 - `GET /api/users` (admin only) returns `UsersResponse`: every user sorted by name, via `listUsers()` in `server/src/users.ts` (Better Auth's `internalAdapter.listUsers`, so it works with the in-memory test adapter; capped at `USER_LIST_LIMIT`, no pagination yet).
 - `POST /api/users` (admin only) creates an **agent** from `CreateUserRequest` (name, email, password) via `createAgent()` in `server/src/users.ts` (checks `findUserByEmail`, then `createCredentialUser`). Answers 201 `CreateUserResponse`, 400 `ApiError` with the first validation message, 409 if the email is taken (compared in lower case). The role is never read from the body.
-- Validation shared by client and server: `createUserSchema` (Zod) lives in `@helpdesk/shared` (which depends on `zod`), so the form and the API check the same rules (name ≥ 3 after trim, email, password 8–`PASSWORD_MAX_LENGTH`). Put a schema there whenever the server validates the same body as a client form.
+- `PATCH /api/users/:id` (admin only) changes name and email, and the password if one is given (`UpdateUserRequest`; empty or missing keeps it), via `updateUser()` in `server/src/users.ts`. A new password ends **all** of that user's sessions except the admin's own current one (`keepSessionToken`), so editing yourself doesn't sign you out. Answers 200 `UpdateUserResponse`, 400, 404 `User not found.`, or 409 if another user has the email. The role is never read from the body; there is no way to change roles through the API.
+- Validation shared by client and server: `createUserSchema` / `updateUserSchema` (Zod, built from the same field rules) lives in `@helpdesk/shared` (which depends on `zod`), so the form and the API check the same rules (name ≥ 3 after trim, email, password 8–`PASSWORD_MAX_LENGTH`). Put a schema there whenever the server validates the same body as a client form.
 - Treat any role other than `admin` as `agent` (least privilege), as `/api/me` does.
 - `GET /api/me` returns the current user as `MeResponse` (from `@helpdesk/shared`).
 
@@ -93,8 +94,8 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
   - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
 - Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
 - Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. Users without the role are redirected to `/`. This only hides the page; the API must refuse the request as well.
-- Pages so far: `/login`, `/` (home) and `/users` (admin only: table of users from `usersQuery` / `usersLoader` in `client/src/routes/users.ts`, plus a "Create user" button that opens `CreateUserDialog`).
-- Forms in a dialog: follow `client/src/components/users/CreateUserDialog.tsx` (the dialog) and `CreateUserForm.tsx` (the form, in its own file). The form submits with `useFetcher` to the page route's action (`createUserAction`), which returns `{ ok: true }` or `{ ok: false, error }` and, on success, `invalidateQueries` the list so the page refetches it. The form is a child of `DialogContent`, so it unmounts on close and every opening starts empty; it closes itself when the fetcher is idle with `ok`. Component tests pass a stub action with `renderWithQuery(..., { action })` and drive the UI with `@testing-library/user-event`. Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
+- Pages so far: `/login`, `/` (home) and `/users` (admin only: table of users from `usersQuery` / `usersLoader` in `client/src/routes/users.ts`, plus a "Create user" button that opens `CreateUserDialog` and a pencil button per row that opens `EditUserDialog`). `/users/:userId` is an action-only route (`updateUserAction`; a GET redirects to `/users`) that the edit form submits to.
+- Forms in a dialog: follow `client/src/components/users/`: `CreateUserDialog.tsx` / `EditUserDialog.tsx` (the dialogs) and `UserForm.tsx` (one form for both: without a `user` prop it creates, with one it edits and an empty password is not sent). The form submits with `useFetcher` to the route's action (`createUserAction` on `/users`, `updateUserAction` on `/users/:userId`), which returns `UserActionData` (`{ ok: true }` or `{ ok: false, error }`) and, on success, `invalidateQueries` the list so the page refetches it. The form is a child of `DialogContent`, so it unmounts on close and every opening starts fresh; it calls `onSaved` (closing the dialog) when the fetcher is idle with `ok`. Field ids come from `useId()`, since many dialogs can be on one page. Component tests pass a stub action with `renderWithQuery(..., { action })` (the page's route) or `{ routes: [{ path, action }] }` (other routes) and drive the UI with `@testing-library/user-event`. Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
 
 ## Commands (run from the root)
 
@@ -111,7 +112,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 | `bun run db:migrate` | Create and apply a migration after changing `schema.prisma` |
 | `bun run db:generate` | Regenerate the Prisma client (also runs on `bun install`) |
 | `bun run db:deploy` / `db:studio` | Apply migrations without creating new ones / open Prisma Studio |
-| `bun run db:seed` | Create the first user from `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` (skips if it exists) |
+| `bun run db:seed` | Create the one admin from `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` (skips if they exist; refuses, exit 1, if someone else is the admin) |
 | `bun run test:component` | Run only the client component tests (see [Component tests](#component-tests)) |
 | `bun run test:e2e` / `test:e2e:ui` / `test:e2e:report` | Run the Playwright tests / in UI mode / open the last HTML report |
 
@@ -188,11 +189,12 @@ Client components and pages are tested with Vitest, React Testing Library and je
   - Don't change app code to make a failing e2e test pass without the user agreeing that the app, not the test, is wrong.
 - Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node. (Exceptions: the Playwright runner and the client's Vitest run on Node, started through `bun run test:e2e` / `bun run test:component`.)
 - Security reviews: the `security-reviewer` subagent (`.claude/agents/security-reviewer.md`) is read-only and reports findings by severity. Use it before merging changes to auth, roles, API routes, email ingestion or AI features. Open items from the last review are task 1.17 in `implementation-plan.md`.
+  - Accepted, not to fix: in `POST` / `PATCH /api/users` the duplicate-email check and the write are separate steps, so two saves of the same email at the same moment would give the second a 500 instead of a 409 (the unique index still blocks the duplicate). There is one admin, the only user of these routes, so this is accepted.
 ## Local environment
 
 - Client dev server: port 5173 (Vite moves to the next free port if it is taken, but then sign-in fails with "Invalid origin" unless `CLIENT_ORIGIN` matches the port). API: port 3000. The client proxies `/api` to the API in development.
 - Database in use: the locally installed PostgreSQL 19 on port 5432, database `helpdesk`. `DATABASE_URL` is in `server/.env` (copy from `server/.env.example`). End-to-end tests use database `helpdesk_test` on the same server (`server/.env.e2e`).
-- Users in the development database: the seeded admin (`SEED_EMAIL` in `server/.env`) and an agent, `agent@example.com`, for trying agent-only behaviour. There's no UI to create agents yet: create them from a script with the internal-adapter pattern in `seed.ts`.
+- Users in the development database: the seeded admin (`SEED_EMAIL` in `server/.env`) and an agent, `agent@example.com`, for trying agent-only behaviour. Create more agents from the Users page, or from a script with the internal-adapter pattern in `seed.ts`.
 - Alternative, Docker Compose (Docker is not installed on this machine yet): host port **5433**, user, password and database `helpdesk`. PostgreSQL 18 images store data under `/var/lib/postgresql`, not `.../data`.
 - Bun auto-loads `.env` files; no dotenv package needed. Never commit `.env` files.
 - Windows machine: if `bun` is not on PATH in a shell, it is at `%USERPROFILE%\.bun\bin\bun.exe`.

@@ -1,8 +1,10 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Controller, useForm } from 'react-hook-form'
 import {
-  Form,
   useActionData,
   useNavigation,
   useSearchParams,
+  useSubmit,
 } from 'react-router'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,15 +14,35 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import type { LoginActionData } from '@/routes/auth'
+import { loginSchema } from '@/routes/auth'
+import type { LoginActionData, LoginValues } from '@/routes/auth'
 
 export function LoginPage() {
   const actionData = useActionData<LoginActionData>()
   const navigation = useNavigation()
+  const submit = useSubmit()
   const [searchParams] = useSearchParams()
   const submitting = navigation.state !== 'idle'
+
+  const form = useForm<LoginValues>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { email: '', password: '' },
+  })
+
+  // React Hook Form validates; valid values go to the route's loginAction.
+  function onSubmit(values: LoginValues) {
+    return submit(
+      { ...values, redirectTo: searchParams.get('redirectTo') ?? '/' },
+      { method: 'post' },
+    )
+  }
 
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
@@ -32,41 +54,56 @@ export function LoginPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Form method="post" className="flex flex-col gap-4">
-            <input
-              type="hidden"
-              name="redirectTo"
-              value={searchParams.get('redirectTo') ?? '/'}
-            />
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
+          <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
+            <FieldGroup>
+              <Controller
                 name="email"
-                type="email"
-                autoComplete="email"
-                required
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid}>
+                    <FieldLabel htmlFor="login-email">Email</FieldLabel>
+                    <Input
+                      {...field}
+                      id="login-email"
+                      type="email"
+                      autoComplete="email"
+                      aria-invalid={fieldState.invalid}
+                    />
+                    {fieldState.invalid && (
+                      <FieldError errors={[fieldState.error]} />
+                    )}
+                  </Field>
+                )}
               />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
+              <Controller
                 name="password"
-                type="password"
-                autoComplete="current-password"
-                required
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid}>
+                    <FieldLabel htmlFor="login-password">Password</FieldLabel>
+                    <Input
+                      {...field}
+                      id="login-password"
+                      type="password"
+                      autoComplete="current-password"
+                      aria-invalid={fieldState.invalid}
+                    />
+                    {fieldState.invalid && (
+                      <FieldError errors={[fieldState.error]} />
+                    )}
+                  </Field>
+                )}
               />
-            </div>
-            {actionData?.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {actionData.error}
-              </p>
-            )}
-            <Button type="submit" disabled={submitting}>
-              {submitting ? 'Signing in…' : 'Sign in'}
-            </Button>
-          </Form>
+              {actionData?.error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {actionData.error}
+                </p>
+              )}
+              <Button type="submit" disabled={submitting}>
+                {submitting ? 'Signing in…' : 'Sign in'}
+              </Button>
+            </FieldGroup>
+          </form>
         </CardContent>
       </Card>
     </main>

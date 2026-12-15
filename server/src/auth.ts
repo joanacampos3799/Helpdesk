@@ -11,13 +11,32 @@ import { Role } from '@helpdesk/shared'
  * `secret` and `baseURL` come from BETTER_AUTH_SECRET / BETTER_AUTH_URL unless
  * passed in.
  */
-export function createAuth(
-  options: Pick<BetterAuthOptions, 'secret' | 'baseURL'> & {
-    database: NonNullable<BetterAuthOptions['database']>
-  },
-) {
+/**
+ * Header that carries the client's IP to Better Auth. createApp() sets it from
+ * Express's `req.ip` (which follows the `trust proxy` setting) and overwrites
+ * whatever the client sent, so it cannot be spoofed. Better Auth's default,
+ * X-Forwarded-For, can be set by any client.
+ */
+export const CLIENT_IP_HEADER = 'x-helpdesk-client-ip'
+
+export function createAuth({
+  rateLimit = true,
+  ...options
+}: Pick<BetterAuthOptions, 'secret' | 'baseURL'> & {
+  database: NonNullable<BetterAuthOptions['database']>
+  /**
+   * Limit requests per client IP (sign-in: 3 per 10 seconds). On by default in
+   * every environment; Better Auth would otherwise enable it only when
+   * NODE_ENV=production. Tests that sign in repeatedly turn it off.
+   */
+  rateLimit?: boolean
+}) {
   return betterAuth({
     ...options,
+    rateLimit: { enabled: rateLimit },
+    advanced: {
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
+    },
     emailAndPassword: {
       enabled: true,
       // No public sign-up: users are created by the seed script (and later by the admin).

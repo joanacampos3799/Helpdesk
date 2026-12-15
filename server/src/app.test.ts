@@ -23,16 +23,23 @@ afterEach(() => {
 })
 
 // In-memory Better Auth, so tests need no database.
-const auth = createAuth({
-  database: memoryAdapter({
-    user: [],
-    session: [],
-    account: [],
-    verification: [],
-  }),
-  secret: 'test-secret-that-is-at-least-32-characters-long',
-  baseURL: 'http://127.0.0.1',
-})
+function createTestAuth({ rateLimit }: { rateLimit: boolean }) {
+  return createAuth({
+    database: memoryAdapter({
+      user: [],
+      session: [],
+      account: [],
+      verification: [],
+    }),
+    secret: 'test-secret-that-is-at-least-32-characters-long',
+    baseURL: 'http://127.0.0.1',
+    rateLimit,
+  })
+}
+
+// Most tests sign in many times from the same address, so no rate limit here;
+// the rate-limit tests below use their own instance.
+const auth = createTestAuth({ rateLimit: false })
 
 const password = 'a-long-password'
 
@@ -178,6 +185,78 @@ describe('roles', () => {
     const res = await fetch(`${baseUrl}/api/me`, { headers: { cookie } })
     const body = (await res.json()) as MeResponse
     expect(body.user.role).toBe(Role.Agent)
+  })
+})
+
+describe('sign-in rate limit', () => {
+  // Better Auth allows 3 sign-in attempts per 10 seconds per client IP.
+  // Its in-memory counts are shared by every instance in the process, so each
+  // test uses its own client IP (via a trusted loopback proxy); only the
+  // spoofing test uses the real 127.0.0.1 address.
+  function signIn(baseUrl: string, headers: Record<string, string> = {}) {
+    return fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({
+        email: 'nobody@example.com',
+        password: 'wrong-password',
+      }),
+    })
+  }
+
+  test('the 4th attempt within 10 seconds gets 429', async () => {
+    const baseUrl = await start({
+      ...databaseUp,
+      auth: createTestAuth({ rateLimit: true }),
+      trustProxy: 'loopback',
+    })
+    const client = { 'x-forwarded-for': '192.0.2.50' }
+    for (let i = 0; i < 3; i++) {
+      expect((await signIn(baseUrl, client)).status).toBe(401)
+    }
+    expect((await signIn(baseUrl, client)).status).toBe(429)
+  })
+
+  test('a spoofed X-Forwarded-For or client IP header does not bypass it', async () => {
+    const baseUrl = await start({
+      ...databaseUp,
+      auth: createTestAuth({ rateLimit: true }),
+    })
+    const statuses: number[] = []
+    for (let i = 1; i <= 4; i++) {
+      const res = await signIn(baseUrl, {
+        'x-forwarded-for': `203.0.113.${i}`,
+        'x-helpdesk-client-ip': `198.51.100.${i}`,
+      })
+      statuses.push(res.status)
+    }
+    expect(statuses).toEqual([401, 401, 401, 429])
+  })
+
+  test('behind a trusted proxy, clients are limited separately', async () => {
+    const baseUrl = await start({
+      ...databaseUp,
+      auth: createTestAuth({ rateLimit: true }),
+      trustProxy: 'loopback',
+    })
+    // Four different clients, as reported by the (loopback) proxy.
+    for (let i = 1; i <= 4; i++) {
+      const res = await signIn(baseUrl, { 'x-forwarded-for': `203.0.113.${i}` })
+      expect(res.status).toBe(401)
+    }
+  })
+})
+
+describe('security headers', () => {
+  test('are set, and X-Powered-By is not', async () => {
+    const baseUrl = await start(databaseUp)
+    const res = await fetch(`${baseUrl}/api/health`)
+    expect(res.headers.get('x-powered-by')).toBeNull()
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    expect(res.headers.get('content-security-policy')).toContain(
+      "default-src 'self'",
+    )
   })
 })
 

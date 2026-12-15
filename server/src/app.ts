@@ -1,8 +1,10 @@
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import { toNodeHandler } from 'better-auth/node'
+import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
+import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import { createRequireAuth } from './require-auth.ts'
 
@@ -10,10 +12,32 @@ export interface AppDependencies {
   /** Resolves if the database answers, rejects otherwise. */
   checkDatabase: () => Promise<void>
   auth: Auth
+  /**
+   * Express `trust proxy` setting: how to find the client IP behind reverse
+   * proxies (number of hops, or proxy addresses/subnets). Default `false`:
+   * the app faces clients directly and X-Forwarded-For is ignored.
+   */
+  trustProxy?: boolean | number | string
 }
 
-export function createApp({ checkDatabase, auth }: AppDependencies) {
+export function createApp({
+  checkDatabase,
+  auth,
+  trustProxy = false,
+}: AppDependencies) {
   const app = express()
+  app.set('trust proxy', trustProxy)
+
+  // Security headers (CSP, nosniff, frame options, HSTS...); also removes X-Powered-By.
+  app.use(helmet())
+
+  // Better Auth rate-limits by client IP, read from CLIENT_IP_HEADER. Set it
+  // from req.ip (which honours `trust proxy`) and overwrite any client value.
+  app.use('/api/auth', (req, _res, next) => {
+    if (req.ip) req.headers[CLIENT_IP_HEADER] = req.ip
+    else delete req.headers[CLIENT_IP_HEADER]
+    next()
+  })
 
   // Better Auth reads the raw body itself, so it must come before express.json().
   app.all('/api/auth/*splat', toNodeHandler(auth))

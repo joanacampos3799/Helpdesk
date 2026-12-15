@@ -6,7 +6,7 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-2">
       <h1 className="text-2xl font-semibold">Welcome, {user.name}</h1>
-      <p className="text-neutral-500">Tickets will appear here.</p>
+      <p className="text-muted-foreground">Tickets will appear here.</p>
     </div>
   )
 }

@@ -42,13 +42,49 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 - Types for API request and response bodies go in `shared/src/index.ts` so client and server agree.
 - Database: Prisma 7 (stable 7.x; npm's `latest` tag points at an 8.0 release candidate, don't upgrade to it by accident). Schema in `server/prisma/schema.prisma`, config in `server/prisma.config.ts`, client created in `server/src/db.ts` with the `@prisma/adapter-pg` driver adapter. The generated client is in `server/src/generated/` (gitignored, never edit). Run the Prisma CLI through Bun (`bun --bun prisma`) so `server/.env` is loaded.
 - `createApp()` takes its dependencies (such as `checkDatabase` and `auth`) as arguments, so tests can pass stubs instead of a real database.
-- Auth: Better Auth, built by `createAuth()` in `server/src/auth.ts`; the Prisma-backed instance is `auth` in `server/src/db.ts`, tests use `memoryAdapter`. Its handler is mounted at `/api/auth/*splat` **before** `express.json()` (it reads the raw body). Email/password only, sign-up disabled, database sessions with cookie cache off. Auth tables (`user`, `session`, `account`, `verification`) are hand-written in `schema.prisma` to match Better Auth's core schema; update them if a plugin adds fields. Env: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `CLIENT_ORIGIN`.
-- Roles: `admin` and `agent`, stored in `user.role` (Prisma `enum Role`, default `agent`). No Better Auth admin plugin (removed, along with its ban columns): `role` is declared in `createAuth()` as a user additional field with `input: false`, so it is on `session.user` and clients cannot set it. The values must match in three places: the Prisma enum, the `Role` const object in `@helpdesk/shared` (use `Role.Admin` / `Role.Agent`, not string literals), and the field type in `auth.ts`. The seed creates the first admin (or promotes the `SEED_EMAIL` user).
-- Protected routes use `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 without a valid session, otherwise `res.locals.user` and `res.locals.session` are set.
+- Auth: Better Auth; see [Authentication](#authentication) below.
 - Client: React Router 8 in data mode. Routes are objects in `client/src/router.tsx` (`createBrowserRouter`), rendered by `RouterProvider` from `react-router/dom` in `main.tsx`; everything else is imported from `react-router` (there is no `react-router-dom`). Load data in route `loader`s and handle submissions in `action`s with `<Form>` / `useFetcher`, rather than `useEffect` + `useState`. Loaders run in the browser and call `/api`.
-- Client auth: the Better Auth client in `client/src/lib/auth-client.ts` (`role` mirrored with `inferAdditionalFields`). Loaders and actions in `client/src/routes/auth.ts`: the protected parent route (id `app`, component `ProtectedRoute`) runs `sessionLoader`, which redirects to `/login?redirectTo=...` without a session; restrict pages by role by nesting them under `<ProtectedRoute roles={[Role.Admin]} />` (UI only: API routes must check the role too); `loginAction` signs in; sign out is a POST to `/logout`. Components under the layout get the user from `useCurrentUser()`. Loaders and actions live in `.ts` files, not component files, so component files export only components (fast refresh).
-- Forms: React Hook Form with a Zod schema (`zodResolver` from `@hookform/resolvers/zod`, `import * as z from 'zod'`, Zod 4) and plain `<label>` / `<input>` elements rendered through `Controller`, following `LoginPage.tsx`. On a valid submit, pass the values to the route action with `useSubmit()`; the action parses the same schema again with `safeParse`. Keep the schema next to the action, in the route's `.ts` file.
-- UI: Tailwind CSS 4 (Vite plugin) only, no component library. Style with Tailwind utility classes and its built-in palette (`neutral-*`, `red-600` for errors); `client/src/index.css` only imports Tailwind, so don't add custom CSS there. Import alias `@/` → `client/src/`.
+- Loaders and actions live in `.ts` files (such as `client/src/routes/auth.ts`), not component files, so component files export only components (fast refresh).
+- Forms: React Hook Form with a Zod schema (`zodResolver` from `@hookform/resolvers/zod`, `import * as z from 'zod'`, Zod 4) and shadcn's `Field` components with `Controller`, following `LoginPage.tsx`. On a valid submit, pass the values to the route action with `useSubmit()`; the action parses the same schema again with `safeParse`. Keep the schema next to the action, in the route's `.ts` file.
+- UI: Tailwind CSS 4 (Vite plugin) and shadcn/ui (Radix base, default `nova` theme with the Geist font, `client/components.json`). Theme variables live in `client/src/index.css`; use the theme's colour classes (`text-muted-foreground`, `text-destructive`, `bg-primary`) rather than raw Tailwind colours. Generated components are in `client/src/components/ui/` and import `cn` from `@/lib/utils` (which re-exports the `cn` package). Add more with `bunx --bun shadcn@latest add <name> -y` from `client/`. If `init` must be re-run, use `bunx --bun shadcn@latest init -b radix -p nova -y --no-monorepo --no-rtl` (the CLI now defaults to Base UI, and plain `init` prompts). Import alias `@/` → `client/src/`.
+
+## Authentication
+
+Better Auth, email and password only. No public sign-up, no social login, no Better Auth admin plugin.
+
+### Server
+
+- `createAuth()` in `server/src/auth.ts` builds the instance; the database adapter is passed in. The app's Prisma-backed instance is `auth` in `server/src/db.ts`; tests use `memoryAdapter` (see `server/src/app.test.ts`).
+- The handler is mounted at `/api/auth/*splat` with `toNodeHandler(auth)`, **before** `express.json()` (Better Auth reads the raw body). Don't add routes under `/api/auth` yourself.
+- Sessions are stored in the database and checked on every request. Keep the cookie cache off and don't switch to JWT sessions: either would let a revoked session (sign out, deactivated agent, password reset) keep working until it expires.
+- `emailAndPassword.disableSignUp: true`: the sign-up endpoint refuses everyone. Users are created by server code through `auth.$context`: `ctx.internalAdapter.createUser(...)` then `ctx.internalAdapter.linkAccount({ providerId: 'credential', password: await ctx.password.hash(...) })`. `server/src/seed.ts` and `createUserAndSignIn()` in `app.test.ts` do this; reuse the pattern when the admin's "create agent" endpoint is built.
+- `trustedOrigins` is `CLIENT_ORIGIN`. A request from any other origin fails with "Invalid origin".
+- Auth tables (`user`, `session`, `account`, `verification`) are hand-written in `schema.prisma` to match Better Auth's core schema. If a plugin or additional field adds columns, add them there and run `bun run db:migrate`.
+- Env (in `server/.env`): `BETTER_AUTH_SECRET` (at least 32 characters, e.g. `openssl rand -base64 32`), `BETTER_AUTH_URL` (the API's URL), `CLIENT_ORIGIN` (the browser origin). `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` for `bun run db:seed`.
+
+### Roles
+
+- `admin` and `agent`, stored in `user.role` (Prisma `enum Role`, default `agent`). Declared in `createAuth()` as a user additional field with `input: false`, so it is on `session.user` / `res.locals.user` and no auth endpoint accepts it from the client (a test covers this).
+- The values must match in four places: the Prisma enum, the `Role` const object in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/lib/auth-client.ts`. In code use `Role.Admin` / `Role.Agent`, never string literals.
+- Change a user's role only from server code (Prisma or the internal adapter). The seed creates the first admin, or promotes the `SEED_EMAIL` user if they already exist.
+
+### Protecting API routes
+
+- `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 with an `ApiError` body without a valid session; otherwise `res.locals.user` and `res.locals.session` are set (typed via `Express.Locals`). Every route except `/api/health` and `/api/auth/*` needs it.
+- Admin-only routes must check the role on the server too, not just hide the page: after `requireAuth`, answer 403 with an `ApiError` unless `res.locals.user.role === Role.Admin`. There is no `requireRole` middleware yet; add one next to `requireAuth` when the first admin route is built, with tests for 401, 403 and success.
+- Treat any role other than `admin` as `agent` (least privilege), as `/api/me` does.
+- `GET /api/me` returns the current user as `MeResponse` (from `@helpdesk/shared`).
+
+### Client
+
+- The Better Auth client is `authClient` in `client/src/lib/auth-client.ts`. It calls `/api/auth` on the page's own origin (Vite proxies it in development). Use it only from loaders and actions, not from components.
+- Loaders and actions are in `client/src/routes/auth.ts`:
+  - `sessionLoader` on the protected parent route (id `app`, `APP_ROUTE_ID`, component `ProtectedRoute`): redirects to `/login?redirectTo=<path>` without a session. Every signed-in page goes under it, inside `AppLayout`.
+  - `loginLoader` sends a signed-in user away from `/login`; `loginAction` signs in and redirects to `redirectTo`.
+  - `logoutAction`: sign out is a `<Form method="post" action="/logout">`, not a link.
+  - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
+- Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
+- Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. This only hides the page; the API must refuse the request as well.
 
 ## Commands (run from the root)
 
@@ -73,7 +109,8 @@ Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, an
 
 - TypeScript everywhere; strict mode. Use `import type` for type-only imports (`verbatimModuleSyntax` is on).
 - Relative imports in the server include the `.ts` extension (`./app.ts`).
-- React component files are named after their component in PascalCase (`AppLayout.tsx`, `LoginPage.tsx`).- Prettier style: no semicolons, single quotes. Files use LF line endings (`.gitattributes`).
+- React component files are named after their component in PascalCase (`AppLayout.tsx`, `LoginPage.tsx`). Exception: shadcn's generated files in `client/src/components/ui/` keep the lowercase names its CLI writes (`button.tsx`).
+- Prettier style: no semicolons, single quotes. Files use LF line endings (`.gitattributes`).
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.

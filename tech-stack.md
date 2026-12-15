@@ -5,7 +5,7 @@
 | Layer | Choice |
 |---|---|
 | Language | TypeScript (frontend and backend) |
-| Frontend | React + Vite, Tailwind CSS |
+| Frontend | React + Vite, Tailwind CSS, shadcn/ui |
 | Data tables | TanStack Table |
 | Server state | TanStack Query |
 | Backend | Node.js + Express |

@@ -35,6 +35,7 @@ Bun workspace (root `package.json` lists the workspaces):
 client/   React 19 + Vite 8 + TypeScript
 server/   Express 5 + TypeScript, run directly by Bun (no build step)
 shared/   Types shared by client and server, imported as @helpdesk/shared
+e2e/      Playwright end-to-end tests (own workspace, @helpdesk/e2e)
 ```
 
 - Server: `createApp()` in `server/src/app.ts` builds the Express app; `server/src/index.ts` only starts it. Tests use `createApp()` directly.
@@ -46,7 +47,7 @@ shared/   Types shared by client and server, imported as @helpdesk/shared
 - Client: React Router 8 in data mode. Routes are objects in `client/src/router.tsx` (`createBrowserRouter`), rendered by `RouterProvider` from `react-router/dom` in `main.tsx`; everything else is imported from `react-router` (there is no `react-router-dom`). Load data in route `loader`s and handle submissions in `action`s with `<Form>` / `useFetcher`, rather than `useEffect` + `useState`. Loaders run in the browser and call `/api`.
 - Loaders and actions live in `.ts` files (such as `client/src/routes/auth.ts`), not component files, so component files export only components (fast refresh).
 - Forms: React Hook Form with a Zod schema (`zodResolver` from `@hookform/resolvers/zod`, `import * as z from 'zod'`, Zod 4) and shadcn's `Field` components with `Controller`, following `LoginPage.tsx`. On a valid submit, pass the values to the route action with `useSubmit()`; the action parses the same schema again with `safeParse`. Keep the schema next to the action, in the route's `.ts` file.
-- UI: Tailwind CSS 4 (Vite plugin) and shadcn/ui (Radix base, default `nova` theme with the Geist font, `client/components.json`). Theme variables live in `client/src/index.css`; use the theme's colour classes (`text-muted-foreground`, `text-destructive`, `bg-primary`) rather than raw Tailwind colours. Generated components are in `client/src/components/ui/` and import `cn` from `@/lib/utils` (which re-exports the `cn` package). Add more with `bunx --bun shadcn@latest add <name> -y` from `client/`. If `init` must be re-run, use `bunx --bun shadcn@latest init -b radix -p nova -y --no-monorepo --no-rtl` (the CLI now defaults to Base UI, and plain `init` prompts). Import alias `@/` → `client/src/`.
+- UI: Tailwind CSS 4 (Vite plugin) and shadcn/ui (Radix base, default `nova` theme with the Geist font, `client/components.json`). Theme variables live in `client/src/index.css`; use the theme's colour classes (`text-muted-foreground`, `text-destructive`, `bg-primary`) rather than raw Tailwind colours. Generated components are in `client/src/components/ui/` and import `cn` from `@/lib/utils` (which re-exports the `cn` package). Add more with `bunx --bun shadcn@latest add <name> -y` from `client/`. Local change to keep: `components/ui/input.tsx` has an `autofillReset` class list that hides Chrome's autofill background and text colour; never re-add `input` with `--overwrite` without putting it back. If `init` must be re-run, use `bunx --bun shadcn@latest init -b radix -p nova -y --no-monorepo --no-rtl` (the CLI now defaults to Base UI, and plain `init` prompts). Import alias `@/` → `client/src/`.
 
 ## Authentication
 
@@ -58,7 +59,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 - The handler is mounted at `/api/auth/*splat` with `toNodeHandler(auth)`, **before** `express.json()` (Better Auth reads the raw body). Don't add routes under `/api/auth` yourself.
 - Sessions are stored in the database and checked on every request. Keep the cookie cache off and don't switch to JWT sessions: either would let a revoked session (sign out, deactivated agent, password reset) keep working until it expires.
 - `emailAndPassword.disableSignUp: true`: the sign-up endpoint refuses everyone. Users are created by server code through `auth.$context`: `ctx.internalAdapter.createUser(...)` then `ctx.internalAdapter.linkAccount({ providerId: 'credential', password: await ctx.password.hash(...) })`. `server/src/seed.ts` and `createUserAndSignIn()` in `app.test.ts` do this; reuse the pattern when the admin's "create agent" endpoint is built.
-- Rate limiting is on in every environment (`rateLimit` option of `createAuth()`, default `true`; Better Auth alone would enable it only with `NODE_ENV=production`). Sign-in allows 3 attempts per 10 seconds per client IP. Better Auth reads the IP only from `CLIENT_IP_HEADER` (`x-helpdesk-client-ip`), which `createApp()` overwrites with Express's `req.ip` on every `/api/auth` request, so clients can't spoof it with `X-Forwarded-For`. Behind a reverse proxy set `TRUST_PROXY` (hops or proxy addresses, passed to Express's `trust proxy`); without it every client behind the proxy shares one limit. Better Auth's in-memory counts are shared by all instances in a process, so rate-limit tests each use their own client IP; other tests use `createTestAuth({ rateLimit: false })`.
+- Rate limiting is on only in production: the `rateLimit` option of `createAuth()` defaults to `NODE_ENV === 'production'`. Bun doesn't set `NODE_ENV`, so production must set `NODE_ENV=production`, or sign-in has no brute-force protection. It's off in development and in the e2e stack. Sign-in allows 3 attempts per 10 seconds per client IP. Better Auth reads the IP only from `CLIENT_IP_HEADER` (`x-helpdesk-client-ip`), which `createApp()` overwrites with Express's `req.ip` on every `/api/auth` request, so clients can't spoof it with `X-Forwarded-For`. Behind a reverse proxy set `TRUST_PROXY` (hops or proxy addresses, passed to Express's `trust proxy`); without it every client behind the proxy shares one limit. Better Auth's in-memory counts are shared by all instances in a process, so rate-limit tests each use their own client IP; other tests use `createTestAuth({ rateLimit: false })`.
 - `helmet()` sets security headers on every response and removes `X-Powered-By`.
 - `trustedOrigins` is `CLIENT_ORIGIN`. A request from any other origin fails with "Invalid origin".
 - Auth tables (`user`, `session`, `account`, `verification`) are hand-written in `schema.prisma` to match Better Auth's core schema. If a plugin or additional field adds columns, add them there and run `bun run db:migrate`.
@@ -87,6 +88,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
   - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
 - Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
 - Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. Users without the role are redirected to `/`. This only hides the page; the API must refuse the request as well.
+- Pages so far: `/login`, `/` (home) and `/users` (admin only, just a heading for now). Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
 
 ## Commands (run from the root)
 
@@ -94,7 +96,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 |---|---|
 | `bun install` | Install all workspace dependencies |
 | `bun run dev` | Start client and server with reload |
-| `bun run test` | Run tests (`bun test` in each workspace) |
+| `bun run test` | Run unit tests (`bun test` in each workspace; not the e2e tests) |
 | `bun run typecheck` | Type-check every workspace |
 | `bun run lint` | Lint with oxlint |
 | `bun run format` / `format:check` | Format / check with Prettier |
@@ -104,6 +106,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 | `bun run db:generate` | Regenerate the Prisma client (also runs on `bun install`) |
 | `bun run db:deploy` / `db:studio` | Apply migrations without creating new ones / open Prisma Studio |
 | `bun run db:seed` | Create the first user from `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` (skips if it exists) |
+| `bun run test:e2e` / `test:e2e:ui` / `test:e2e:report` | Run the Playwright tests / in UI mode / open the last HTML report |
 
 Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, and make sure they pass.
 
@@ -116,12 +119,20 @@ Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, an
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.
-- Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node.
+- End-to-end tests: Playwright in `e2e/` (config `e2e/playwright.config.ts`, tests in `e2e/tests/`, Chromium only). Playwright runs on Node (its supported runtime); the app it starts runs on Bun. `bun run test` does not run them (the e2e script is named `e2e`, not `test`).
+  - They run against their own stack, started by Playwright's `webServer`: the API on port 3001 with `server/.env.e2e` (loaded with `bun --env-file`, so `server/.env` is never read), and the client on port 5174 with `API_URL` pointing its `/api` proxy at that API. `bun run dev` (3000/5173) can keep running alongside.
+  - Separate database `helpdesk_test`. Before the API starts, `bun run e2e:reset` (`server/src/reset-test-db.ts`) drops it, re-applies all migrations and runs the seed, so every run starts from just the admin in `SEED_EMAIL` / `SEED_PASSWORD` of `server/.env.e2e`. It refuses any database whose name doesn't end in `_test`. Tests create any other data they need.
+  - One worker, since all tests share the database.
+  - Setup: copy `server/.env.e2e.example` to `server/.env.e2e` and fill in the credentials and secret; install the browser once with `bunx playwright install chromium` from `e2e/`. Don't name it `.env.test`: `bun test` loads that automatically.
+  - Prisma refuses `migrate reset` when it detects an AI agent, unless the user consents: an agent must ask before running `test:e2e` or `e2e:reset`.
+- Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node. (Only exception: the Playwright runner itself runs on Node, started through `bun run test:e2e`.)
+- Security reviews: the `security-reviewer` subagent (`.claude/agents/security-reviewer.md`) is read-only and reports findings by severity. Use it before merging changes to auth, roles, API routes, email ingestion or AI features. Open items from the last review are task 1.17 in `implementation-plan.md`.
 
 ## Local environment
 
 - Client dev server: port 5173 (Vite moves to the next free port if it is taken, but then sign-in fails with "Invalid origin" unless `CLIENT_ORIGIN` matches the port). API: port 3000. The client proxies `/api` to the API in development.
-- Database in use: the locally installed PostgreSQL 19 on port 5432, database `helpdesk`. `DATABASE_URL` is in `server/.env` (copy from `server/.env.example`).
+- Database in use: the locally installed PostgreSQL 19 on port 5432, database `helpdesk`. `DATABASE_URL` is in `server/.env` (copy from `server/.env.example`). End-to-end tests use database `helpdesk_test` on the same server (`server/.env.e2e`).
+- Users in the development database: the seeded admin (`SEED_EMAIL` in `server/.env`) and an agent, `agent@example.com`, for trying agent-only behaviour. There's no UI to create agents yet: create them from a script with the internal-adapter pattern in `seed.ts`.
 - Alternative, Docker Compose (Docker is not installed on this machine yet): host port **5433**, user, password and database `helpdesk`. PostgreSQL 18 images store data under `/var/lib/postgresql`, not `.../data`.
 - Bun auto-loads `.env` files; no dotenv package needed. Never commit `.env` files.
 - Windows machine: if `bun` is not on PATH in a shell, it is at `%USERPROFILE%\.bun\bin\bun.exe`.

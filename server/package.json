@@ -13,7 +13,9 @@
     "db:migrate": "bun --bun prisma migrate dev && bun --bun prisma generate",
     "db:deploy": "bun --bun prisma migrate deploy",
     "db:studio": "bun --bun prisma studio",
-    "db:seed": "bun src/seed.ts"
+    "db:seed": "bun src/seed.ts",
+    "e2e:reset": "bun --env-file=.env.e2e src/reset-test-db.ts",
+    "e2e:start": "bun --env-file=.env.e2e src/index.ts"
   },
   "dependencies": {
     "@helpdesk/shared": "workspace:*",

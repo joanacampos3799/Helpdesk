@@ -20,14 +20,14 @@ import { Role } from '@helpdesk/shared'
 export const CLIENT_IP_HEADER = 'x-helpdesk-client-ip'
 
 export function createAuth({
-  rateLimit = true,
+  rateLimit = process.env.NODE_ENV === 'production',
   ...options
 }: Pick<BetterAuthOptions, 'secret' | 'baseURL'> & {
   database: NonNullable<BetterAuthOptions['database']>
   /**
-   * Limit requests per client IP (sign-in: 3 per 10 seconds). On by default in
-   * every environment; Better Auth would otherwise enable it only when
-   * NODE_ENV=production. Tests that sign in repeatedly turn it off.
+   * Limit requests per client IP (sign-in: 3 per 10 seconds). By default on
+   * only when NODE_ENV=production, so production must set it. Tests pass it
+   * explicitly.
    */
   rateLimit?: boolean
 }) {

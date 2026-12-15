@@ -5,13 +5,17 @@
   "workspaces": [
     "client",
     "server",
-    "shared"
+    "shared",
+    "e2e"
   ],
   "scripts": {
     "dev": "bun run --parallel --workspaces --if-present dev",
     "build": "bun run --filter @helpdesk/client build",
     "start": "bun run --filter @helpdesk/server start",
     "test": "bun run --sequential --workspaces --if-present test",
+    "test:e2e": "bun run --filter @helpdesk/e2e e2e",
+    "test:e2e:ui": "bun run --filter @helpdesk/e2e e2e:ui",
+    "test:e2e:report": "bun run --filter @helpdesk/e2e e2e:report",
     "typecheck": "bun run --sequential --workspaces --if-present typecheck",
     "lint": "oxlint",
     "db:up": "docker compose up -d --wait",

@@ -14,8 +14,9 @@ export default defineConfig({
   server: {
     // Forward API calls to the Express server during development,
     // so the client can call /api/... without CORS setup.
+    // API_URL lets the e2e tests point the client at the test API.
     proxy: {
-      '/api': 'http://localhost:3000',
+      '/api': process.env.API_URL ?? 'http://localhost:3000',
     },
   },
 })

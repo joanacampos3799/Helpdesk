@@ -10,11 +10,12 @@ Based on `project-scope.md` and `tech-stack.md`. Each phase ends with something 
 
 Goal: an empty app that runs locally with one command.
 
-- [ ] 0.1 Create the repository and folder structure (`client/`, `server/`, `shared/` for types used by both)
-- [ ] 0.2 Set up TypeScript, ESLint and Prettier for client and server
-- [ ] 0.3 Create the React + Vite client
-- [ ] 0.4 Create the Express server w
-- [ ] 0.5 Add Docker Compose with PostgreSQL for local development
+- [x] 0.1 Create the repository and folder structure (`client/`, `server/`, `shared/` for types used by both)
+- [x] 0.2 Set up TypeScript, oxlint (instead of ESLint) and Prettier for client and server
+- [x] 0.3 Create the React + Vite client
+- [x] 0.4 Create the Express server w
+- [x] 0.5 Add Docker Compose with PostgreSQL for local development
+- [x] 0.6 Set up Playwright end-to-end tests with a separate database (`helpdesk_test`); no tests written yet
 
 ---
 
@@ -27,16 +28,18 @@ Goal: the admin can log in and create agents; nobody can sign themselves up.
 - [x] 1.3 Configure database sessions (cookie cache off) and an HTTP-only, secure session cookie
 - [x] 1.4 Add `admin` and `agent` roles (a `role` column on the user; the Better Auth admin plugin was dropped)
 - [x] 1.5 Write the seed script that creates the first admin from environment variables (and does nothing if an admin already exists)
-- [ ] 1.6 Add server middleware: `requireAuth` and `requireRole("admin")`
+- [ ] 1.6 Add server middleware: `requireAuth` and `requireRole("admin")` (`requireAuth` done; `requireRole` still to do)
 - [x] 1.7 Build the login page and logout
-- [ ] 1.8 Add protected routes in the client and redirect to login when the session ends
+- [x] 1.8 Add protected routes in the client and redirect to login when the session ends
 - [x] 1.9 Build the app layout: navigation, current user, logout
-- [ ] 1.10 Build the admin Users page: list users
+- [ ] 1.10 Build the admin Users page: list users (page at `/users` with a heading, admin-only nav link and client guard done; the list and its admin-only API are still to do)
 - [ ] 1.11 Add "Create agent" API and form (name, email, temporary password)
 - [ ] 1.12 Add deactivate / reactivate agent, which also ends their sessions (needs its own column on the user, e.g. `active`)
 - [ ] 1.13 Add change password for the logged-in user
 - [ ] 1.14 Add a scheduled job to delete expired sessions (can wait until pg-boss is added in Phase 3)
 - [ ] 1.15 Tests: sign-up is rejected, agents cannot reach admin routes, a deactivated user's session stops working
+- [x] 1.16 Security review fixes: sign-in rate limiting that can't be bypassed with spoofed IP headers (on in production only), `TRUST_PROXY`, `helmet` security headers
+- [ ] 1.17 Remaining security review suggestions: make `bun run start` set `NODE_ENV=production` (otherwise sign-in has no rate limit); in `safeRedirectPath()` also reject backslashes anywhere and control characters; require `BETTER_AUTH_URL` and `CLIENT_ORIGIN` in production; minimum password length in the seed script; `bun audit fix`; move `shadcn` to the client's devDependencies
 
 **Done when:** the seeded admin logs in, creates an agent, the agent logs in, and the agent cannot open the Users page.
 

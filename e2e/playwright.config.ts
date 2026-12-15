@@ -29,7 +29,20 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
 
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    // Signs in as the admin and the agent through the login page once and
+    // saves each session under e2e/.auth/ (see tests/auth.setup.ts).
+    {
+      name: 'setup',
+      testMatch: /.*\.setup\.ts/,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      dependencies: ['setup'],
+    },
+  ],
 
   webServer: [
     {
@@ -45,7 +58,9 @@ export default defineConfig({
     {
       name: 'Client',
       cwd: '../client',
-      command: 'bun run dev --port 5174 --strictPort',
+      // --bypass-lock: Vite refuses a second dev server for the same project
+      // while `bun run dev` is running; this one uses its own port.
+      command: 'bun run dev --port 5174 --strictPort --bypass-lock',
       url: CLIENT_URL,
       env: { ...process.env, API_URL } as Record<string, string>,
       reuseExistingServer: false,

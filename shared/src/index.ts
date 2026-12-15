@@ -28,6 +28,21 @@ export interface MeResponse {
   }
 }
 
+/** One user in the admin's user list. */
+export interface UserListItem {
+  id: string
+  name: string
+  email: string
+  role: Role
+  /** ISO 8601 timestamp. */
+  createdAt: string
+}
+
+/** GET /api/users (admin only): every user, sorted by name. */
+export interface UsersResponse {
+  users: UserListItem[]
+}
+
 export interface ApiError {
   error: string
 }

@@ -1,9 +1,11 @@
-// Resets the end-to-end test database: drops it, re-applies all migrations and
-// seeds the first admin. Run by Playwright before it starts the test API:
+// Resets the end-to-end test database: drops it, re-applies all migrations,
+// seeds the first admin and adds one agent for the e2e tests. Run by
+// Playwright before it starts the test API:
 //   bun run e2e:reset   (from server/, loads server/.env.e2e only)
 //
 // Refuses to run unless the database name ends in `_test`, so it can never
 // wipe the development database by mistake.
+import { Role } from '@helpdesk/shared'
 
 const url = process.env.DATABASE_URL
 if (!url) {
@@ -19,6 +21,18 @@ if (!databaseName.endsWith('_test')) {
   )
 }
 
+// The agent the e2e tests sign in as. Checked before anything is wiped.
+const agent = {
+  email: process.env.E2E_AGENT_EMAIL,
+  password: process.env.E2E_AGENT_PASSWORD,
+  name: process.env.E2E_AGENT_NAME,
+}
+if (!agent.email || !agent.password || !agent.name) {
+  throw new Error(
+    'Set E2E_AGENT_EMAIL, E2E_AGENT_PASSWORD and E2E_AGENT_NAME in server/.env.e2e (see server/.env.e2e.example).',
+  )
+}
+
 async function run(command: string[]) {
   // Children inherit this process's environment (DATABASE_URL, SEED_*...).
   const child = Bun.spawn(command, { stdout: 'inherit', stderr: 'inherit' })
@@ -31,3 +45,15 @@ console.log(`Resetting test database "${databaseName}"...`)
 // migrations. Prisma 7 no longer seeds on reset, so the seed runs next.
 await run([process.execPath, '--bun', 'prisma', 'migrate', 'reset', '--force'])
 await run([process.execPath, 'src/seed.ts'])
+
+// Imported only now, after the checks above and the reset.
+const { auth, prisma } = await import('./db.ts')
+const { createCredentialUser } = await import('./users.ts')
+await createCredentialUser(auth, {
+  email: agent.email,
+  password: agent.password,
+  name: agent.name,
+  role: Role.Agent,
+})
+console.log(`Created agent ${agent.email}.`)
+await prisma.$disconnect()

@@ -74,7 +74,8 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 ### Protecting API routes
 
 - `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 with an `ApiError` body without a valid session; otherwise `res.locals.user` and `res.locals.session` are set (typed via `Express.Locals`). Every route except `/api/health` and `/api/auth/*` needs it.
-- Admin-only routes must check the role on the server too, not just hide the page: after `requireAuth`, answer 403 with an `ApiError` unless `res.locals.user.role === Role.Admin`. There is no `requireRole` middleware yet; add one next to `requireAuth` when the first admin route is built, with tests for 401, 403 and success.
+- Admin-only routes must check the role on the server too, not just hide the page: put `requireRole(Role.Admin)` (in `server/src/require-auth.ts`) after `requireAuth`; it answers 403 with an `ApiError`. Test each admin route for 401, 403 and success, as `GET /api/users` does.
+- `GET /api/users` (admin only) returns `UsersResponse`: every user sorted by name, via `listUsers()` in `server/src/users.ts` (Better Auth's `internalAdapter.listUsers`, so it works with the in-memory test adapter; capped at `USER_LIST_LIMIT`, no pagination yet).
 - Treat any role other than `admin` as `agent` (least privilege), as `/api/me` does.
 - `GET /api/me` returns the current user as `MeResponse` (from `@helpdesk/shared`).
 
@@ -88,7 +89,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
   - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
 - Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
 - Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. Users without the role are redirected to `/`. This only hides the page; the API must refuse the request as well.
-- Pages so far: `/login`, `/` (home) and `/users` (admin only, just a heading for now). Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
+- Pages so far: `/login`, `/` (home) and `/users` (admin only: table of users from `usersLoader` in `client/src/routes/users.ts`). Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
 
 ## Commands (run from the root)
 

@@ -1,0 +1,147 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
+import { test as base, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+
+export { expect }
+
+/** A user the e2e seed creates (server/src/reset-test-db.ts). */
+export interface TestUser {
+  email: string
+  password: string
+  name: string
+}
+
+export type TestRole = 'admin' | 'agent'
+
+/** Body of GET /api/me (MeResponse in @helpdesk/shared, which e2e doesn't depend on). */
+export interface MeBody {
+  user: { id: string; name: string; email: string; role: TestRole }
+}
+
+/** Signed-in sessions saved by auth.setup.ts, for `test.use({ storageState })`. */
+export const STORAGE_STATE: Record<TestRole, string> = {
+  admin: fileURLToPath(new URL('../.auth/admin.json', import.meta.url)),
+  agent: fileURLToPath(new URL('../.auth/agent.json', import.meta.url)),
+}
+
+/** No cookies: a signed-out browser. */
+export const SIGNED_OUT = { cookies: [], origins: [] }
+
+// The credentials live in server/.env.e2e, which the test API and the seed
+// also read. Parsed here (not loaded into process.env) so the runner's
+// environment, which the web servers inherit, stays unchanged.
+const ENV_FILE = fileURLToPath(
+  new URL('../../server/.env.e2e', import.meta.url),
+)
+let env: NodeJS.Dict<string> | undefined
+
+function e2eVar(name: string): string | undefined {
+  if (!env) {
+    let content: string
+    try {
+      content = readFileSync(ENV_FILE, 'utf8')
+    } catch {
+      throw new Error(
+        `Cannot read ${ENV_FILE}. Copy server/.env.e2e.example to server/.env.e2e and fill it in.`,
+      )
+    }
+    env = parseEnv(content)
+  }
+  return env[name] || undefined
+}
+
+function requiredVar(name: string): string {
+  const value = e2eVar(name)
+  if (!value) {
+    throw new Error(
+      `${name} is missing from server/.env.e2e. Add it (see server/.env.e2e.example).`,
+    )
+  }
+  return value
+}
+
+/** Credentials of the seeded admin or agent. Read lazily, so listing tests needs no env file. */
+export function testUser(role: TestRole): TestUser {
+  return role === 'admin'
+    ? {
+        email: requiredVar('SEED_EMAIL'),
+        password: requiredVar('SEED_PASSWORD'),
+        // Same default as server/src/seed.ts.
+        name: e2eVar('SEED_NAME') ?? 'Admin',
+      }
+    : {
+        email: requiredVar('E2E_AGENT_EMAIL'),
+        password: requiredVar('E2E_AGENT_PASSWORD'),
+        name: requiredVar('E2E_AGENT_NAME'),
+      }
+}
+
+/** An address no seeded user has. */
+export function uniqueEmail(prefix = 'nobody'): string {
+  return `${prefix}-${randomUUID()}@example.com`
+}
+
+/** The login form's fields and button. */
+export function loginForm(page: Page) {
+  return {
+    title: page.getByText('Sign in to Helpdesk'),
+    email: page.getByLabel('Email', { exact: true }),
+    password: page.getByLabel('Password', { exact: true }),
+    submit: page.getByRole('button', { name: 'Sign in', exact: true }),
+  }
+}
+
+/** Fills in and submits the login form on the current page. */
+export async function submitLogin(
+  page: Page,
+  { email, password }: Pick<TestUser, 'email' | 'password'>,
+) {
+  const form = loginForm(page)
+  await form.email.fill(email)
+  await form.password.fill(password)
+  await form.submit.click()
+}
+
+/** The home page's greeting for `user`. */
+export function welcomeHeading(page: Page, user: TestUser) {
+  return page.getByRole('heading', { name: `Welcome, ${user.name}` })
+}
+
+/**
+ * Signs in through the login page and waits for the home page. Gives the test
+ * its own session, so it can sign out without ending the shared saved ones.
+ */
+export async function signIn(page: Page, user: TestUser) {
+  await page.goto('/login')
+  await submitLogin(page, user)
+  await expect(page).toHaveURL('/')
+  await expect(welcomeHeading(page, user)).toBeVisible()
+}
+
+interface Fixtures {
+  /** The seeded admin's credentials. */
+  admin: TestUser
+  /** The seeded agent's credentials. */
+  agent: TestUser
+  /** Origin of the client the tests run against (Better Auth's trusted origin). */
+  appOrigin: string
+}
+
+export const test = base.extend<Fixtures>({
+  // Playwright requires an object pattern here, even when no fixture is used.
+  // oxlint-disable-next-line no-empty-pattern
+  admin: async ({}, provide) => {
+    await provide(testUser('admin'))
+  },
+  // oxlint-disable-next-line no-empty-pattern
+  agent: async ({}, provide) => {
+    await provide(testUser('agent'))
+  },
+  appOrigin: async ({ baseURL }, provide) => {
+    if (!baseURL) throw new Error('baseURL is not set in playwright.config.ts')
+    await provide(new URL(baseURL).origin)
+  },
+})

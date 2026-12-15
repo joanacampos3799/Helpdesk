@@ -14,6 +14,7 @@ import {
   logoutAction,
   sessionLoader,
 } from '@/routes/auth'
+import { usersLoader } from '@/routes/users'
 
 export const router = createBrowserRouter([
   {
@@ -43,7 +44,9 @@ export const router = createBrowserRouter([
                 // Admin-only pages. This only hides them in the UI; the API
                 // must check the role too.
                 element: <ProtectedRoute roles={[Role.Admin]} />,
-                children: [{ path: '/users', Component: UsersPage }],
+                children: [
+                  { path: '/users', Component: UsersPage, loader: usersLoader },
+                ],
               },
             ],
           },

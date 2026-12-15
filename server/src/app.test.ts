@@ -2,7 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Role } from '@helpdesk/shared'
-import type { HealthResponse, MeResponse } from '@helpdesk/shared'
+import type {
+  HealthResponse,
+  MeResponse,
+  UsersResponse,
+} from '@helpdesk/shared'
 import { memoryAdapter } from 'better-auth/adapters/memory'
 import { createApp, type AppDependencies } from './app.ts'
 import { createAuth } from './auth.ts'
@@ -49,11 +53,15 @@ const password = 'a-long-password'
  */
 async function createUserAndSignIn(
   baseUrl: string,
-  { email, role }: { email: string; role?: Role },
+  {
+    email,
+    role,
+    name = 'Test User',
+  }: { email: string; role?: Role; name?: string },
 ) {
   const ctx = await auth.$context
   const user = await ctx.internalAdapter.createUser<{ role: string }>(
-    { email, name: 'Test User', emailVerified: true, ...(role && { role }) },
+    { email, name, emailVerified: true, ...(role && { role }) },
     { method: 'email-password' },
   )
   await ctx.internalAdapter.linkAccount({
@@ -185,6 +193,66 @@ describe('roles', () => {
     const res = await fetch(`${baseUrl}/api/me`, { headers: { cookie } })
     const body = (await res.json()) as MeResponse
     expect(body.user.role).toBe(Role.Agent)
+  })
+})
+
+describe('GET /api/users', () => {
+  test('returns 401 without a session', async () => {
+    const baseUrl = await start(databaseUp)
+    const res = await fetch(`${baseUrl}/api/users`)
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'Not authenticated' })
+  })
+
+  test('returns 403 for an agent', async () => {
+    const baseUrl = await start(databaseUp)
+    const { cookie } = await createUserAndSignIn(baseUrl, {
+      email: 'list-agent@example.com',
+    })
+    const res = await fetch(`${baseUrl}/api/users`, { headers: { cookie } })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Forbidden' })
+  })
+
+  test('returns every user, sorted by name, to an admin', async () => {
+    const baseUrl = await start(databaseUp)
+    const { user: agent } = await createUserAndSignIn(baseUrl, {
+      email: 'listed-agent@example.com',
+      name: 'Zoe Agent',
+    })
+    const { user: admin, cookie } = await createUserAndSignIn(baseUrl, {
+      email: 'list-admin@example.com',
+      name: 'Amy Admin',
+      role: Role.Admin,
+    })
+
+    const res = await fetch(`${baseUrl}/api/users`, { headers: { cookie } })
+    expect(res.status).toBe(200)
+    const { users } = (await res.json()) as UsersResponse
+
+    expect(users).toContainEqual({
+      id: agent.id,
+      name: 'Zoe Agent',
+      email: 'listed-agent@example.com',
+      role: Role.Agent,
+      createdAt: new Date(agent.createdAt).toISOString(),
+    })
+    expect(users.find((u) => u.id === admin.id)?.role).toBe(Role.Admin)
+
+    // Created Zoe first, but Amy comes first.
+    const ids = users.map((u) => u.id)
+    expect(ids.indexOf(admin.id)).toBeLessThan(ids.indexOf(agent.id))
+
+    // Only the listed fields: nothing like password hashes or sessions.
+    for (const user of users) {
+      expect(Object.keys(user).sort()).toEqual([
+        'createdAt',
+        'email',
+        'id',
+        'name',
+        'role',
+      ])
+    }
   })
 })
 

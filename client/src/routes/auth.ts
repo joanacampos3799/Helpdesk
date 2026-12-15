@@ -2,6 +2,7 @@ import { redirect, useRouteLoaderData } from 'react-router'
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import * as z from 'zod'
 import { authClient } from '@/lib/auth-client'
+import { queryClient } from '@/lib/query-client'
 
 /** Route id of the protected layout route, whose loader data is the session. */
 export const APP_ROUTE_ID = 'app'
@@ -89,6 +90,8 @@ export async function loginAction({ request }: ActionFunctionArgs) {
           : (error.message ?? 'Could not sign in. Please try again.'),
     } satisfies LoginActionData
   }
+  // Nothing cached for a previous user may show for this one.
+  queryClient.clear()
   return redirect(safeRedirectPath(form.get('redirectTo')))
 }
 
@@ -96,6 +99,7 @@ export async function logoutAction() {
   const { error } = await authClient.signOut()
   if (error)
     throw new Error(error.message ?? 'Could not sign out. Please try again.')
+  queryClient.clear()
   return redirect('/login')
 }
 

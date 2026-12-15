@@ -1,4 +1,4 @@
-import { useLoaderData } from 'react-router'
+import { useSuspenseQuery } from '@tanstack/react-query'
 import { Role } from '@helpdesk/shared'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -10,13 +10,16 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useCurrentUser } from '@/routes/auth'
-import type { usersLoader } from '@/routes/users'
+import { usersQuery } from '@/routes/users'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
 /** Admin-only page listing every user. Only reachable under the admin guard in router.tsx. */
 export function UsersPage() {
-  const { users } = useLoaderData<typeof usersLoader>()
+  // Already in the cache: usersLoader fetched it before this page rendered.
+  const {
+    data: { users },
+  } = useSuspenseQuery(usersQuery)
   const currentUser = useCurrentUser()
 
   return (

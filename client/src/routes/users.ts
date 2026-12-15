@@ -1,26 +1,26 @@
-import { redirect } from 'react-router'
+import { queryOptions } from '@tanstack/react-query'
 import type { LoaderFunctionArgs } from 'react-router'
-import type { ApiError, UsersResponse } from '@helpdesk/shared'
+import type { UsersResponse } from '@helpdesk/shared'
+import { api, throwRouteError } from '@/lib/api'
+import { queryClient } from '@/lib/query-client'
+
+/** GET /api/users (admin only). Shared by the loader and `UsersPage`. */
+export const usersQuery = queryOptions({
+  queryKey: ['users'],
+  queryFn: async ({ signal }) =>
+    (await api.get<UsersResponse>('/users', { signal })).data,
+})
 
 /**
- * Loader of the admin-only /users page. The API checks the role itself; if
- * the session ended or the user is no longer an admin, follow its answer.
+ * Loader of the admin-only /users page: fills the query cache before the page
+ * renders (cached data is used as is; the page refetches it when stale). The
+ * API checks the role itself; on 401 or 403, follow its answer.
  */
-export async function usersLoader({
-  request,
-}: LoaderFunctionArgs): Promise<UsersResponse> {
-  const res = await fetch('/api/users', { signal: request.signal })
-
-  if (res.status === 401) {
-    const url = new URL(request.url)
-    throw redirect(
-      `/login?redirectTo=${encodeURIComponent(url.pathname + url.search)}`,
-    )
+export async function usersLoader({ request }: LoaderFunctionArgs) {
+  try {
+    await queryClient.query({ ...usersQuery, staleTime: 'static' })
+  } catch (error) {
+    throwRouteError(error, request)
   }
-  if (res.status === 403) throw redirect('/')
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as ApiError | null
-    throw new Error(body?.error ?? 'Could not load the users.')
-  }
-  return (await res.json()) as UsersResponse
+  return null
 }

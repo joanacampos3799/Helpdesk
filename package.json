@@ -13,6 +13,7 @@
     "build": "bun run --filter @helpdesk/client build",
     "start": "bun run --filter @helpdesk/server start",
     "test": "bun run --sequential --workspaces --if-present test",
+    "test:component": "bun run --filter @helpdesk/client test:component",
     "test:e2e": "bun run --filter @helpdesk/e2e e2e",
     "test:e2e:ui": "bun run --filter @helpdesk/e2e e2e:ui",
     "test:e2e:report": "bun run --filter @helpdesk/e2e e2e:report",

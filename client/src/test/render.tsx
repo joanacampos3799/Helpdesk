@@ -1,0 +1,73 @@
+import type { ComponentType } from 'react'
+import { render } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { Role } from '@helpdesk/shared'
+import { APP_ROUTE_ID } from '@/routes/auth'
+import type { Session } from '@/routes/auth'
+
+/** The signed-in user, as `useCurrentUser()` returns it (only the fields pages use). */
+export type TestUser = Pick<Session['user'], 'id' | 'name' | 'email' | 'role'>
+
+export const testAdmin: TestUser = {
+  id: 'test-admin',
+  name: 'Test Admin',
+  email: 'admin@example.com',
+  role: Role.Admin,
+}
+
+export interface RenderWithQueryOptions {
+  /** URL to render; the component is the route at this path. Default `/`. */
+  path?: string
+  /** The signed-in user for `useCurrentUser()`. Default `testAdmin`. */
+  user?: TestUser
+  /**
+   * Fills the query cache before rendering, in place of the route's loader,
+   * e.g. `(client) => client.setQueryData(usersQuery.queryKey, { users })`.
+   * Typed by the query's `queryOptions`.
+   */
+  seed?: (queryClient: QueryClient) => void
+}
+
+/**
+ * Renders a page component as the app does: in a router, under the protected
+ * `app` route that holds the session (so `useCurrentUser()` works), inside a
+ * QueryClientProvider with a fresh cache per call.
+ *
+ * Data comes only from `seed`: cached data never goes stale and failed queries
+ * aren't retried, so nothing is fetched unless the test leaves a query empty.
+ * The session is passed as hydration data, so the page renders immediately.
+ */
+export function renderWithQuery(
+  Component: ComponentType,
+  { path = '/', user = testAdmin, seed }: RenderWithQueryOptions = {},
+) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  seed?.(queryClient)
+
+  const session = { user }
+  const router = createMemoryRouter(
+    [
+      {
+        id: APP_ROUTE_ID,
+        // Only if the router revalidates (after an action); the first render
+        // uses hydrationData.
+        loader: () => session,
+        children: [{ path, Component }],
+      },
+    ],
+    {
+      initialEntries: [path],
+      hydrationData: { loaderData: { [APP_ROUTE_ID]: session } },
+    },
+  )
+
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  return { ...result, queryClient, router }
+}

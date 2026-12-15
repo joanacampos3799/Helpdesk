@@ -98,7 +98,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 |---|---|
 | `bun install` | Install all workspace dependencies |
 | `bun run dev` | Start client and server with reload |
-| `bun run test` | Run unit tests (`bun test` in each workspace; not the e2e tests) |
+| `bun run test` | Run unit tests: server (`bun test`) and client component tests (Vitest); not the e2e tests |
 | `bun run typecheck` | Type-check every workspace |
 | `bun run lint` | Lint with oxlint |
 | `bun run format` / `format:check` | Format / check with Prettier |
@@ -108,9 +108,62 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 | `bun run db:generate` | Regenerate the Prisma client (also runs on `bun install`) |
 | `bun run db:deploy` / `db:studio` | Apply migrations without creating new ones / open Prisma Studio |
 | `bun run db:seed` | Create the first user from `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` (skips if it exists) |
+| `bun run test:component` | Run only the client component tests (see [Component tests](#component-tests)) |
 | `bun run test:e2e` / `test:e2e:ui` / `test:e2e:report` | Run the Playwright tests / in UI mode / open the last HTML report |
 
 Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, and make sure they pass.
+
+## Component tests
+
+Client components and pages are tested with Vitest, React Testing Library and jest-dom, in a happy-dom DOM. No browser, API or database is needed.
+
+### Running
+
+| Command | Purpose |
+|---|---|
+| `bun run test:component` (root or `client/`) | Run every component test once |
+| `bun run test:watch` (in `client/`) | Re-run affected tests on each change |
+| `bunx vitest run src/pages/UsersPage.test.tsx` (in `client/`) | Run one file; add `-t "<test name>"` for one test |
+
+`bun run test` runs them too, with the server tests. Vitest runs on Node (an exception to "Bun for everything"); start it through these commands, not with `bun test`, which would pick up the files with Bun's own runner and fail.
+
+### Setup (already done)
+
+- Config: the `test` block in `client/vite.config.ts` (happy-dom, `src/**/*.test.{ts,tsx}`, setup file), so tests share the app's `@/` alias and React plugin.
+- `client/src/test/setup.ts` runs before each file: registers the jest-dom matchers (`@testing-library/jest-dom/vitest`) and calls `cleanup` after each test (Vitest globals are off, so Testing Library can't do it by itself).
+- `client/src/test/render.tsx`: test helpers (`renderWithQuery`, `testAdmin`). Put new shared helpers here.
+- Test files are type-checked by `client/tsconfig.test.json` (part of `bun run typecheck`) and excluded from the app's `tsconfig.app.json` and the build.
+
+### Writing a test
+
+- Put the file next to the component, named after it: `UsersPage.tsx` → `UsersPage.test.tsx`.
+- Import `describe`, `test`, `expect` (and `vi` for mocks) from `vitest`; don't rely on globals.
+- Pages: render with `renderWithQuery(Page, { path, user, seed })` from `@/test/render`. It puts the page in a memory router under the `app` route with a signed-in user (`user`, default `testAdmin`, so `useCurrentUser()` works) and a fresh `QueryClient`. `seed` fills the cache in place of the route's loader, using the same query options the page reads, so it is type-checked and nothing is fetched. The page renders synchronously; no `await` is needed for seeded data.
+
+  ```tsx
+  import { expect, test } from 'vitest'
+  import { screen } from '@testing-library/react'
+  import { usersQuery } from '@/routes/users'
+  import { renderWithQuery } from '@/test/render'
+  import { UsersPage } from './UsersPage'
+
+  test('shows the user count', () => {
+    renderWithQuery(UsersPage, {
+      path: '/users',
+      seed: (client) =>
+        client.setQueryData(usersQuery.queryKey, { users: [/* ... */] }),
+    })
+    expect(screen.getByText('1 user')).toBeInTheDocument()
+  })
+  ```
+
+- Components that need neither the router nor queries: plain `render(<Component />)` from `@testing-library/react`.
+- Query the way a user sees the page: `getByRole` (with `name`), `getByText`, `getByLabelText`; scope with `within(row)`. Avoid test ids and CSS class selectors. Use `findBy...` only for content that appears later.
+- Assert with jest-dom matchers (`toBeInTheDocument`, `toHaveTextContent`, `toHaveAttribute`...).
+- Build test data typed with the `@helpdesk/shared` types (`UserListItem`...), and use `Role.Admin` / `Role.Agent`, not string literals.
+- Cover what the page shows for its data: each field, empty state, singular/plural, role-dependent parts (render with `user` as an agent where it matters). Dates are formatted in the runner's locale: build the expected text with the same `Intl.DateTimeFormat` options as the page.
+- What component tests don't cover: loaders' redirects on 401/403 and whether the API refuses a role. The server tests (`server/src/app.test.ts`) and the e2e tests cover those.
+- After writing a test, check that it can fail: break the behaviour it checks for a moment, see it fail, then restore it.
 
 ## Conventions
 
@@ -121,13 +174,14 @@ Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, an
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.
+- Client component tests: Vitest with React Testing Library; see [Component tests](#component-tests). Add or update them when building or changing a page or component.
 - End-to-end tests: Playwright in `e2e/`. How the e2e stack and tests work is in `.claude/agents/e2e-test-writer.md`. `bun run test` doesn't run them. Running `test:e2e` or `e2e:reset` wipes the `helpdesk_test` database, and Prisma refuses that from an AI agent without the user's consent: always ask first.
 - Writing e2e tests: delegate to the `e2e-test-writer` subagent (Agent tool, `subagent_type: "e2e-test-writer"`) rather than writing them in the main conversation. Use it when the user asks for e2e, browser or Playwright tests, or when an implementation-plan task asks for end-to-end tests of a flow.
   - In the prompt, say what to cover: the flow or page, its routes, which roles can and can't use it, and the expected results (redirects, messages, API refusals). Name files that changed if the tests are for new work. The subagent starts without this conversation's context.
   - If the user has agreed to the test database being reset, quote their consent message exactly in the prompt, so the subagent can run the tests. Otherwise it writes and checks them but doesn't run them, and returns the command to run.
   - When it reports back: tell the user which tests were added and what they cover, whether they ran and passed, and any app bugs it found. Check any seed changes it made to `server/src/reset-test-db.ts` and `server/.env.e2e.example`. If it added new e2e credentials, remind the user to add them to their own `server/.env.e2e`.
   - Don't change app code to make a failing e2e test pass without the user agreeing that the app, not the test, is wrong.
-- Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node. (Only exception: the Playwright runner itself runs on Node, started through `bun run test:e2e`.)
+- Use Bun for everything: `bun add`, `bun run`, `bun test`, `bunx`. Not npm, npx or node. (Exceptions: the Playwright runner and the client's Vitest run on Node, started through `bun run test:e2e` / `bun run test:component`.)
 - Security reviews: the `security-reviewer` subagent (`.claude/agents/security-reviewer.md`) is read-only and reports findings by severity. Use it before merging changes to auth, roles, API routes, email ingestion or AI features. Open items from the last review are task 1.17 in `implementation-plan.md`.
 ## Local environment
 

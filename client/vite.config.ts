@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -18,5 +19,11 @@ export default defineConfig({
     proxy: {
       '/api': process.env.API_URL ?? 'http://localhost:3000',
     },
+  },
+  // Component tests (bun run test): Vitest with a browser-like DOM.
+  test: {
+    environment: 'happy-dom',
+    include: ['src/**/*.test.{ts,tsx}'],
+    setupFiles: ['./src/test/setup.ts'],
   },
 })

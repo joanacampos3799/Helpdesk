@@ -1,23 +1,19 @@
 import { createBrowserRouter, redirect } from 'react-router'
 import { Role } from '@helpdesk/shared'
-import { AppLayout } from '@/components/AppLayout'
-import { PageLoading } from '@/components/PageLoading'
-import { ProtectedRoute } from '@/components/ProtectedRoute'
-import { RouteError } from '@/components/RouteError'
-import { HomePage } from '@/pages/HomePage'
-import { LoginPage } from '@/pages/LoginPage'
-import { TicketPage } from '@/pages/TicketPage'
-import { TicketsPage } from '@/pages/TicketsPage'
-import { UsersPage } from '@/pages/UsersPage'
-import {
-  APP_ROUTE_ID,
-  loginAction,
-  loginLoader,
-  logoutAction,
-  sessionLoader,
-} from '@/routes/auth'
-import { ticketAction, ticketLoader, ticketsLoader } from '@/routes/tickets'
-import { createUserAction, userAction, usersLoader } from '@/routes/users'
+import { AppLayout } from '@/ui/AppLayout'
+import { PageLoading } from '@/ui/PageLoading'
+import { ProtectedRoute } from '@/ui/ProtectedRoute'
+import { RouteError } from '@/ui/RouteError'
+import { HomePage } from '@/pages/home/HomePage'
+import { LoginPage } from '@/pages/login/LoginPage'
+import { TicketPage } from '@/pages/ticket/TicketPage'
+import { TicketsPage } from '@/pages/tickets/TicketsPage'
+import { UsersPage } from '@/pages/users/UsersPage'
+import { APP_ROUTE_ID, logoutAction, sessionLoader } from '@/helpers/session'
+import { loginAction, loginLoader } from '@/pages/login/login'
+import { ticketAction, ticketLoader } from '@/pages/ticket/ticket'
+import { ticketsLoader } from '@/pages/tickets/tickets'
+import { createUserAction, userAction, usersLoader } from '@/pages/users/users'
 
 export const router = createBrowserRouter([
   {

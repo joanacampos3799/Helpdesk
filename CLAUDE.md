@@ -45,10 +45,10 @@ e2e/      Playwright end-to-end tests (own workspace, @helpdesk/e2e)
 - `createApp()` takes its dependencies (such as `checkDatabase` and `auth`) as arguments, so tests can pass stubs instead of a real database.
 - Auth: Better Auth; see [Authentication](#authentication) below.
 - Client: React Router 8 in data mode. Routes are objects in `client/src/router.tsx` (`createBrowserRouter`), rendered by `RouterProvider` from `react-router/dom` in `main.tsx`; everything else is imported from `react-router` (there is no `react-router-dom`). Load data in route `loader`s (through TanStack Query; see Server data below) and handle submissions in `action`s with `<Form>` / `useFetcher`, rather than `useEffect` + `useState`. Loaders run in the browser and call `/api`.
-- Server data: TanStack Query (v5) with axios, following `client/src/routes/users.ts`. Define the request once with `queryOptions` in the route's `.ts` file; its `queryFn` calls `api` (axios instance in `client/src/lib/api.ts`, `baseURL: '/api'`, never `fetch`) and passes on the `signal`. The route `loader` fills the cache with `await queryClient.query({ ...xQuery, staleTime: 'static' })` (`queryClient` from `client/src/lib/query-client.ts`) and passes errors to `throwRouteError(error, request)` (401 → login, 403 → home, else the error page). The component reads the same options with `useSuspenseQuery`. The cache is cleared on sign in and sign out (`loginAction`, `logoutAction`); keep it that way. Devtools are rendered in `main.tsx` (development only). Better Auth calls still go through `authClient`.
-- Loaders and actions live in `.ts` files (such as `client/src/routes/auth.ts`), not component files, so component files export only components (fast refresh).
-- Forms: React Hook Form with a Zod schema (`zodResolver` from `@hookform/resolvers/zod`, `import * as z from 'zod'`, Zod 4) and shadcn's `Field` components with `Controller`, following `LoginPage.tsx`. On a valid submit, pass the values to the route action with `useSubmit()`; the action parses the same schema again with `safeParse`. Keep the schema next to the action, in the route's `.ts` file.
-- UI: Tailwind CSS 4 (Vite plugin) and shadcn/ui (Radix base, default `nova` theme with the Geist font, `client/components.json`). Theme variables live in `client/src/index.css`; use the theme's colour classes (`text-muted-foreground`, `text-destructive`, `bg-primary`) rather than raw Tailwind colours. Generated components are in `client/src/components/ui/` and import `cn` from `@/lib/utils` (which re-exports the `cn` package). Add more with `bunx --bun shadcn@latest add <name> -y` from `client/`. Local change to keep: `components/ui/input.tsx` has an `autofillReset` class list that hides Chrome's autofill background and text colour; never re-add `input` with `--overwrite` without putting it back. Likewise `components/ui/dialog.tsx` and `components/ui/alert-dialog.tsx`: the overlay is `bg-black/50` with no backdrop blur (shadcn's default is `bg-black/10` plus `backdrop-blur-xs`). If `init` must be re-run, use `bunx --bun shadcn@latest init -b radix -p nova -y --no-monorepo --no-rtl` (the CLI now defaults to Base UI, and plain `init` prompts). Import alias `@/` → `client/src/`.
+- Server data: TanStack Query (v5) with axios, following the Users page (`client/src/pages/users/queries/users.ts` and `client/src/pages/users/users.ts`). Define the request once with `queryOptions` in the `queries/` folder of the page that owns it (`client/src/pages/<page>/queries/`); its `queryFn` calls `api` (axios instance in `client/src/helpers/api.ts`, `baseURL: '/api'`, never `fetch`) and passes on the `signal`. The route `loader` fills the cache with `await queryClient.query({ ...xQuery, staleTime: 'static' })` (`queryClient` from `client/src/helpers/query-client.ts`) and passes errors to `throwRouteError(error, request)` (401 → login, 403 → home, else the error page). The component reads the same options with `useSuspenseQuery`. The cache is cleared on sign in and sign out (`loginAction`, `logoutAction`); keep it that way. Devtools are rendered in `main.tsx` (development only). Better Auth calls still go through `authClient`.
+- Loaders and actions live in `.ts` files (such as `client/src/pages/login/login.ts`), not component files, so component files export only components (fast refresh).
+- Forms: React Hook Form with a Zod schema (`zodResolver` from `@hookform/resolvers/zod`, `import * as z from 'zod'`, Zod 4) and shadcn's `Field` components with `Controller`, following `pages/login/components/LoginForm.tsx`. On a valid submit, pass the values to the route action with `useSubmit()`; the action parses the same schema again with `safeParse`. Keep the schema next to the action, in the page's `.ts` file.
+- UI: Tailwind CSS 4 (Vite plugin) and shadcn/ui (Radix base, default `nova` theme with the Geist font, `client/components.json`). Theme variables live in `client/src/index.css`; use the theme's colour classes (`text-muted-foreground`, `text-destructive`, `bg-primary`) rather than raw Tailwind colours. Generated components are in `client/src/ui/` and import `cn` from `@/helpers/utils` (which re-exports the `cn` package). Add more with `bunx --bun shadcn@latest add <name> -y` from `client/`. Local change to keep: `ui/input.tsx` has an `autofillReset` class list that hides Chrome's autofill background and text colour; never re-add `input` with `--overwrite` without putting it back. Likewise `ui/dialog.tsx` and `ui/alert-dialog.tsx`: the overlay is `bg-black/50` with no backdrop blur (shadcn's default is `bg-black/10` plus `backdrop-blur-xs`). If `init` must be re-run, use `bunx --bun shadcn@latest init -b radix -p nova -y --no-monorepo --no-rtl` (the CLI now defaults to Base UI, and plain `init` prompts). Import alias `@/` → `client/src/`.
 
 ## Authentication
 
@@ -69,7 +69,7 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 ### Roles
 
 - `admin` and `agent`, stored in `user.role` (Prisma `enum Role`, default `agent`). Declared in `createAuth()` as a user additional field with `input: false`, so it is on `session.user` / `res.locals.user` and no auth endpoint accepts it from the client (a test covers this).
-- The values must match in four places: the Prisma enum, the `Role` enum in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/lib/auth-client.ts`. `server/src/enum-check.ts` fails the typecheck if a shared enum (`Role`, `TicketStatus`, `TicketCategory`) and its Prisma enum differ. In code use `Role.Admin` / `Role.Agent`, never string literals.
+- The values must match in four places: the Prisma enum, the `Role` enum in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/helpers/auth-client.ts`. `server/src/enum-check.ts` fails the typecheck if a shared enum (`Role`, `TicketStatus`, `TicketCategory`) and its Prisma enum differ. In code use `Role.Admin` / `Role.Agent`, never string literals.
 - Change a user's role only from server code (Prisma or the internal adapter). There is exactly **one admin**. The seed creates them, or promotes the `SEED_EMAIL` user if they already exist; if a different user is already the admin it refuses, changes nothing and exits 1 (e.g. after the admin changed their email in the app: set `SEED_EMAIL` to their new email). Nothing in the app or API can make someone an admin.
 
 ### Protecting API routes
@@ -93,16 +93,16 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 
 ### Client
 
-- The Better Auth client is `authClient` in `client/src/lib/auth-client.ts`. It calls `/api/auth` on the page's own origin (Vite proxies it in development). Use it only from loaders and actions, not from components.
-- Loaders and actions are in `client/src/routes/auth.ts`:
+- The Better Auth client is `authClient` in `client/src/helpers/auth-client.ts`. It calls `/api/auth` on the page's own origin (Vite proxies it in development). Use it only from loaders and actions, not from components.
+- Session and sign in: `sessionLoader`, `logoutAction`, `APP_ROUTE_ID` and `safeRedirectPath()` are in `client/src/helpers/session.ts`; `loginLoader` / `loginAction` in `client/src/pages/login/login.ts`; `useCurrentUser()` in `client/src/hooks/useCurrentUser.ts`:
   - `sessionLoader` on the protected parent route (id `app`, `APP_ROUTE_ID`, component `ProtectedRoute`): redirects to `/login?redirectTo=<path>` without a session. Every signed-in page goes under it, inside `AppLayout`.
   - `loginLoader` sends a signed-in user away from `/login`; `loginAction` signs in and redirects to `redirectTo`.
   - `logoutAction`: sign out is a `<Form method="post" action="/logout">`, not a link.
   - Redirect targets go through `safeRedirectPath()`, which only allows same-site paths. Keep using it for anything taken from the URL.
 - Components under the layout get the user from `useCurrentUser()`; don't fetch the session again.
 - Role-restricted pages: nest them under `{ element: <ProtectedRoute roles={[Role.Admin]} />, children: [...] }` in `router.tsx`. Users without the role are redirected to `/`. This only hides the page; the API must refuse the request as well.
-- Pages so far: `/login`, `/` (home) and `/users` (admin only: table of users from `usersQuery` / `usersLoader` in `client/src/routes/users.ts`, plus a "Create user" button that opens `CreateUserDialog` and per row a pencil button that opens `EditUserDialog` and, except on the admin's row, a trash button that opens `DeleteUserDialog`, a confirmation `AlertDialog`). `/users/:userId` is an action-only route (a GET redirects to `/users`): its `userAction` sends `PATCH` submissions (the edit form) to `updateUserAction` and `DELETE` ones (the delete dialog) to `deleteUserAction`.
-- Forms in a dialog: follow `client/src/components/users/`: `CreateUserDialog.tsx` / `EditUserDialog.tsx` (the dialogs) and `UserForm.tsx` (one form for both: without a `user` prop it creates, with one it edits and an empty password is not sent). The form submits with `useFetcher` to the route's action (`createUserAction` on `/users`, `updateUserAction` on `/users/:userId`), which returns `UserActionData` (`{ ok: true }` or `{ ok: false, error }`) and, on success, `invalidateQueries` the list so the page refetches it. The form is a child of `DialogContent`, so it unmounts on close and every opening starts fresh; it calls `onSaved` (closing the dialog) when the fetcher is idle with `ok`. Field ids come from `useId()`, since many dialogs can be on one page. Component tests pass a stub action with `renderWithQuery(..., { action })` (the page's route) or `{ routes: [{ path, action }] }` (other routes) and drive the UI with `@testing-library/user-event`. Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
+- Pages so far: `/login`, `/` (home) and `/users` (admin only: table of users from `usersQuery` (`client/src/pages/users/queries/users.ts`) / `usersLoader` (`client/src/pages/users/users.ts`), plus a "Create user" button that opens `CreateUserDialog` and per row a pencil button that opens `EditUserDialog` and, except on the admin's row, a trash button that opens `DeleteUserDialog`, a confirmation `AlertDialog`). `/users/:userId` is an action-only route (a GET redirects to `/users`): its `userAction` sends `PATCH` submissions (the edit form) to `updateUserAction` and `DELETE` ones (the delete dialog) to `deleteUserAction`.
+- Forms in a dialog: follow `client/src/pages/users/components/`: `CreateUserDialog.tsx` / `EditUserDialog.tsx` (the dialogs) and `UserForm.tsx` (one form for both: without a `user` prop it creates, with one it edits and an empty password is not sent). The form submits with `useFetcher` to the route's action (`createUserAction` on `/users`, `updateUserAction` on `/users/:userId`), which returns `UserActionData` (`{ ok: true }` or `{ ok: false, error }`) and, on success, `invalidateQueries` the list so the page refetches it. The form is a child of `DialogContent`, so it unmounts on close and every opening starts fresh; it calls `onSaved` (closing the dialog) when the fetcher is idle with `ok`. Field ids come from `useId()`, since many dialogs can be on one page. Component tests pass a stub action with `renderWithQuery(..., { action })` (the page's route) or `{ routes: [{ path, action }] }` (other routes) and drive the UI with `@testing-library/user-event`. Admin-only nav links in `AppLayout` are shown with `user.role === Role.Admin` and use `NavLink` for the active style; the nav spans the full width (logo and links left, user name and sign out right).
 
 ## Commands (run from the root)
 
@@ -125,6 +125,15 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 
 Before calling work done, run `typecheck`, `test`, `lint` and `format:check`, and make sure they pass.
 
+## Which tests to write
+
+Rely mostly on fast unit and component tests; use e2e tests only when nothing else can check the behaviour.
+
+- **Client (pages, components, forms, what is shown for some data, role-dependent UI, URL state, what a form sends to its action):** component tests. Seed the cache and stub the action instead of running the API.
+- **Server (API responses, validation, permissions 401/403, database queries, webhooks):** server tests with `bun test` (`server/src/*.test.ts`), which call the real Express app.
+- **E2E (Playwright):** only for what needs the whole stack running together and can't be checked in either of the above. Examples: signing in and the session cookie, redirects done by loaders (401 → login, 403 → home), the client proxy, and one short "the pieces connect" test per major flow (e.g. an email sent to the webhook appears in the app). Don't repeat in e2e what a component or server test already checks.
+- Before adding an e2e test, say why a component or server test can't cover it. When an implementation-plan task asks for end-to-end tests, cover most of it with component and server tests and keep the e2e part to the cases above.
+
 ## Component tests
 
 Client components and pages are tested with Vitest, React Testing Library and jest-dom, in a happy-dom DOM. No browser, API or database is needed.
@@ -135,7 +144,7 @@ Client components and pages are tested with Vitest, React Testing Library and je
 |---|---|
 | `bun run test:component` (root or `client/`) | Run every component test once |
 | `bun run test:watch` (in `client/`) | Re-run affected tests on each change |
-| `bunx vitest run src/pages/UsersPage.test.tsx` (in `client/`) | Run one file; add `-t "<test name>"` for one test |
+| `bunx vitest run src/pages/users/UsersPage.test.tsx` (in `client/`) | Run one file; add `-t "<test name>"` for one test |
 
 `bun run test` runs them too, with the server tests. Vitest runs on Node (an exception to "Bun for everything"); start it through these commands, not with `bun test`, which would pick up the files with Bun's own runner and fail.
 
@@ -155,7 +164,7 @@ Client components and pages are tested with Vitest, React Testing Library and je
   ```tsx
   import { expect, test } from 'vitest'
   import { screen } from '@testing-library/react'
-  import { usersQuery } from '@/routes/users'
+  import { usersQuery } from '@/pages/users/queries/users'
   import { renderWithQuery } from '@/test/render'
   import { UsersPage } from './UsersPage'
 
@@ -174,7 +183,7 @@ Client components and pages are tested with Vitest, React Testing Library and je
 - Assert with jest-dom matchers (`toBeInTheDocument`, `toHaveTextContent`, `toHaveAttribute`...).
 - Build test data typed with the `@helpdesk/shared` types (`UserListItem`...), and use `Role.Admin` / `Role.Agent`, not string literals.
 - Cover what the page shows for its data: each field, empty state, singular/plural, role-dependent parts (render with `user` as an agent where it matters). Dates are formatted in the runner's locale: build the expected text with the same `Intl.DateTimeFormat` options as the page.
-- What component tests don't cover: loaders' redirects on 401/403 and whether the API refuses a role. The server tests (`server/src/app.test.ts`) and the e2e tests cover those.
+- What component tests don't cover: loaders' redirects on 401/403 and whether the API refuses a role. The server tests cover the API's answers; e2e tests cover the redirects (see [Which tests to write](#which-tests-to-write)).
 - After writing a test, check that it can fail: break the behaviour it checks for a moment, see it fail, then restore it.
 
 ## Conventions
@@ -182,16 +191,24 @@ Client components and pages are tested with Vitest, React Testing Library and je
 - TypeScript everywhere; strict mode. Use `import type` for type-only imports (`verbatimModuleSyntax` is on).
 - Fixed sets of values in `@helpdesk/shared` are TypeScript string enums (`export enum TicketStatus { Open = 'open' }`); validate them with `z.enum(TheEnum)`. Prisma returns its enums as plain strings, which TypeScript won't assign to a shared enum: cast them (`ticket.status as TicketStatus`) and keep `enum-check.ts` in step. The client's `tsconfig.app.json` has no `erasableSyntaxOnly`, because enums are not erasable syntax.
 - Relative imports in the server include the `.ts` extension (`./app.ts`).
-- Components used by one feature's pages go in a folder named after it, under `client/src/components/` (the Users page's are in `components/users/`); shared ones stay at the top of `components/`. Pages stay in `client/src/pages/`.
-- React component files are named after their component in PascalCase (`AppLayout.tsx`, `LoginPage.tsx`). Exception: shadcn's generated files in `client/src/components/ui/` keep the lowercase names its CLI writes (`button.tsx`).
+- Client folders (`client/src/`):
+  - `ui/`: components used by more than one page (shadcn's generated ones, `AppLayout`, `RouteError`, `TicketStatusBadge`...).
+  - `hooks/`: hooks used by more than one page (`useCurrentUser`).
+  - `pages/<page>/`: one folder per page: the page component, its tests, its loader/action module (`users.ts`), `queries/` for the `queryOptions` of the data it owns, and `components/` and `hooks/` for components and hooks only that page uses (create the folder when the first one is needed). When a second page needs one, move it to `ui/` or `hooks/`.
+  - Page components (`*Page.tsx`) are presentational only: they lay out headings, text, links and components, and call no hooks (no `useSuspenseQuery`, `useParams`, `useCurrentUser`, `useForm`...), hold no state and define no handlers. Put that logic in a component in the page's `components/` folder (`TicketList`, `TicketDetails`, `UserList`, `LoginForm`, `WelcomeHeading`), or in a hook in its `hooks/` folder (`useTicketListParams`), and render the component from the page. Page tests still render the whole page.
+  - Queries live with the page that owns the data; other pages import them from there (the ticket pages use `@/pages/users/queries/users` for the assignee list, and `ticketQuery` builds on `TICKETS_KEY` from `@/pages/tickets/queries/tickets`, so one invalidation refetches every ticket query).
+  - `helpers/`: non-React helpers (`api`, `authClient`, `queryClient`, `session`, `format`, `utils`). `test/`: test helpers.
+  - `contexts/`: React contexts, if one is ever needed (none so far). Prefer loaders, TanStack Query and `useCurrentUser()` for shared data.
+  - Import across folders with `@/` (`@/ui/button`, `@/pages/users/components/UserForm`); a page never imports another page's components or hooks (its queries are fine).
+- React component files are named after their component in PascalCase (`AppLayout.tsx`, `LoginPage.tsx`). Exception: shadcn's generated files in `client/src/ui/` keep the lowercase names its CLI writes (`button.tsx`).
 - Prettier style: no semicolons, single quotes. Files use LF line endings (`.gitattributes`).
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
 - Validate request input in routers with `validate(schema, req.body, res)` from `server/src/validation.ts` (also for `req.query`): it returns the parsed data, or answers 400 `ApiError` with the first validation message and returns `undefined`, so the handler does `const data = validate(...); if (!data) return`. Don't call `safeParse` in handlers.
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.
-- Client component tests: Vitest with React Testing Library; see [Component tests](#component-tests). Add or update them when building or changing a page or component.
+- Client component tests: Vitest with React Testing Library; see [Component tests](#component-tests). Add or update them when building or changing a page or component. They are the default way to test the client; see [Which tests to write](#which-tests-to-write).
 - End-to-end tests: Playwright in `e2e/`. How the e2e stack and tests work is in `.claude/agents/e2e-test-writer.md`. `bun run test` doesn't run them. Running `test:e2e` or `e2e:reset` wipes the `helpdesk_test` database, and Prisma refuses that from an AI agent without the user's consent: always ask first.
-- Writing e2e tests: delegate to the `e2e-test-writer` subagent (Agent tool, `subagent_type: "e2e-test-writer"`) rather than writing them in the main conversation. Use it when the user asks for e2e, browser or Playwright tests, or when an implementation-plan task asks for end-to-end tests of a flow.
+- Writing e2e tests: delegate to the `e2e-test-writer` subagent (Agent tool, `subagent_type: "e2e-test-writer"`) rather than writing them in the main conversation. Use it when the user asks for e2e, browser or Playwright tests, or when [Which tests to write](#which-tests-to-write) says a behaviour needs one. Tell it which cases the component and server tests already cover, so it doesn't repeat them.
   - In the prompt, say what to cover: the flow or page, its routes, which roles can and can't use it, and the expected results (redirects, messages, API refusals). Name files that changed if the tests are for new work. The subagent starts without this conversation's context.
   - If the user has agreed to the test database being reset, quote their consent message exactly in the prompt, so the subagent can run the tests. Otherwise it writes and checks them but doesn't run them, and returns the command to run.
   - When it reports back: tell the user which tests were added and what they cover, whether they ran and passed, and any app bugs it found. Check any seed changes it made to `server/src/reset-test-db.ts` and `server/.env.e2e.example`. If it added new e2e credentials, remind the user to add them to their own `server/.env.e2e`.

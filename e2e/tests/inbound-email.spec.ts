@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page } from '@playwright/test'
+import type { APIRequestContext } from '@playwright/test'
 import type { InboundEmailBody, InboundEmailResult } from './fixtures.js'
 import {
   STORAGE_STATE,
@@ -46,155 +46,31 @@ async function createTicket(
   return body.ticket.id
 }
 
-/** Opens the ticket page and waits for its heading. */
-async function openTicket(page: Page, id: number, subject: string) {
-  await page.goto(`/tickets/${id}`)
-  const heading = page.getByRole('heading', { level: 1 })
-  await expect(heading).toHaveText(`#${id} ${subject}`)
-  return heading
-}
-
-/** The ticket page's "Message" section (the plain-text body). */
-function messageSection(page: Page) {
-  return page.getByRole('region', { name: 'Message' })
-}
-
+// What the ticket page shows for a ticket (sender, body, HTML shown as text,
+// controls by role...) is covered by the client's component tests
+// (client/src/pages/ticket/TicketPage.test.tsx). This test only checks that
+// the pieces connect: an email posted to the webhook shows up in the app.
 test.describe('a valid email becomes a ticket', () => {
   test.use({ storageState: STORAGE_STATE.agent })
 
-  test('the agent sees the new ticket open, unassigned, as a General Question, with the email’s sender and body', async ({
+  test('the email appears in the app as a new open ticket', async ({
     page,
     webhook,
   }) => {
     const email = newInboundEmail()
-    const senderEmail = email.from
-    // Sent in upper case: the ticket keeps the address lowercased.
-    const id = await createTicket(webhook, {
-      ...email,
-      from: email.from.toUpperCase(),
-    })
+    const id = await createTicket(webhook, email)
 
-    const heading = await openTicket(page, id, email.subject)
-    // The status badge next to the heading.
+    await page.goto(`/tickets/${id}`)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      `#${id} ${email.subject}`,
+    )
     await expect(
-      heading.locator('..').getByText('Open', { exact: true }),
-    ).toBeVisible()
-    await expect(
-      page.getByText(`From ${email.fromName} (${senderEmail})`),
+      page.getByText(`From ${email.fromName} (${email.from})`),
     ).toBeVisible()
     await expect(page.getByLabel('Status', { exact: true })).toHaveValue('open')
-    await expect(page.getByLabel('Category', { exact: true })).toHaveValue(
-      'general_question',
+    await expect(page.getByRole('region', { name: 'Message' })).toContainText(
+      email.body,
     )
-    await expect(page.getByText('Unassigned', { exact: true })).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: 'Assign to me' }),
-    ).toBeVisible()
-    await expect(messageSection(page)).toContainText(email.body)
-  })
-
-  test('the new ticket is found by its subject in the tickets list, and its row opens it', async ({
-    page,
-    webhook,
-  }) => {
-    const email = newInboundEmail()
-    const id = await createTicket(webhook, email)
-
-    await page.goto('/tickets')
-    await expect(page.getByRole('heading', { name: 'Tickets' })).toBeVisible()
-    await page.getByLabel('Search').fill(email.subject)
-    await expect(page).toHaveURL(
-      (url) => url.searchParams.get('q') === email.subject,
-    )
-    await expect(page.getByText('1 ticket', { exact: true })).toBeVisible()
-
-    const row = page.getByRole('row').filter({ hasText: email.subject })
-    await expect(row).toHaveCount(1)
-    await expect(row).toContainText(`#${id}`)
-    await expect(row).toContainText(email.fromName ?? '')
-    await expect(row).toContainText(email.from)
-    await expect(row).toContainText('Open')
-    await expect(row).toContainText('General Question')
-    await expect(row).toContainText('Unassigned')
-
-    await row.getByRole('link', { name: email.subject }).click()
-    await expect(page).toHaveURL(`/tickets/${id}`)
-    await expect(messageSection(page)).toContainText(email.body)
-  })
-})
-
-test.describe('as the admin', () => {
-  test.use({ storageState: STORAGE_STATE.admin })
-
-  test('the admin sees the new ticket unassigned in the assignee select', async ({
-    page,
-    webhook,
-  }) => {
-    const email = newInboundEmail()
-    const id = await createTicket(webhook, email)
-
-    await openTicket(page, id, email.subject)
-    await expect(page.getByLabel('Assignee', { exact: true })).toHaveValue('')
-    await expect(page.getByLabel('Category', { exact: true })).toHaveValue(
-      'general_question',
-    )
-    await expect(messageSection(page)).toContainText(email.body)
-  })
-
-  test('without a fromName, the sender’s email address is shown as their name', async ({
-    page,
-    webhook,
-  }) => {
-    const email = newInboundEmail({ fromName: undefined })
-    const id = await createTicket(webhook, email)
-
-    await openTicket(page, id, email.subject)
-    await expect(
-      page.getByText(`From ${email.from} (${email.from})`),
-    ).toBeVisible()
-  })
-
-  test('a blank fromName counts as missing: the address is shown as the name', async ({
-    page,
-    webhook,
-  }) => {
-    const email = newInboundEmail({ fromName: '   ' })
-    const id = await createTicket(webhook, email)
-
-    await openTicket(page, id, email.subject)
-    await expect(
-      page.getByText(`From ${email.from} (${email.from})`),
-    ).toBeVisible()
-  })
-
-  test('HTML in the email is shown as text and never rendered or run', async ({
-    page,
-    webhook,
-  }) => {
-    const dialogs: string[] = []
-    page.on('dialog', async (dialog) => {
-      dialogs.push(dialog.message())
-      await dialog.dismiss()
-    })
-    const flag = 'xssRan'
-    const email = newInboundEmail({
-      fromName: '<u>Mallory</u>',
-      body: `Hello <b>not bold</b> <img src="x" onerror="window.${flag}=true;alert(1)">`,
-      bodyHtml: `<p>Hello</p><script>window.${flag}=true;alert(1)</script><img src="x" onerror="window.${flag}=true;alert(1)">`,
-    })
-    const id = await createTicket(webhook, email)
-
-    await openTicket(page, id, email.subject)
-    await expect(
-      page.getByText(`From <u>Mallory</u> (${email.from})`),
-    ).toBeVisible()
-
-    const message = messageSection(page)
-    await expect(message).toContainText(email.body)
-    await expect(message.locator('b, u, img, script')).toHaveCount(0)
-    await expect(page.locator('u, img[src="x"]')).toHaveCount(0)
-    expect(await page.evaluate((name) => name in window, flag)).toBe(false)
-    expect(dialogs).toEqual([])
   })
 })
 

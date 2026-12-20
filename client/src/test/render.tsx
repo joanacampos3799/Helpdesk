@@ -4,8 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import type { ActionFunction, RouteObject } from 'react-router'
 import { Role } from '@helpdesk/shared'
-import { APP_ROUTE_ID } from '@/routes/auth'
-import type { Session } from '@/routes/auth'
+import { APP_ROUTE_ID } from '@/helpers/session'
+import type { Session } from '@/helpers/session'
 
 /** The signed-in user, as `useCurrentUser()` returns it (only the fields pages use). */
 export type TestUser = Pick<Session['user'], 'id' | 'name' | 'email' | 'role'>

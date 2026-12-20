@@ -53,12 +53,12 @@ Goal: tickets can be viewed and managed in the app. They are created by a seed s
 - [ ] 2.1 Prisma schema: `Ticket` (subject, body and optional HTML body, status, category, sender email and name, assigned agent, timestamps)
 - [ ] 2.3 Enums for status (`OPEN`, `RESOLVED`, `CLOSED`) and category (`GENERAL_QUESTION`, `TECHNICAL_QUESTION`, `REFUND_REQUEST`)
 - [ ] 2.4 Seed script with sample tickets
-- [ ] 2.5 API: list tickets with paging, filters (status, category, assigned agent) and sorting
+- [x] 2.5 API: list tickets with paging, filters (status, category, assigned agent) and sorting
 - [ ] 2.6 API: get one ticket with its body
 - [ ] 2.7 API: change status, change category, assign agent (with Zod validation)
-- [ ] 2.8 Ticket list page with TanStack Table: columns, sorting, paging
-- [ ] 2.9 Filter controls on the ticket list, kept in the URL so filtered views can be shared
-- [ ] 2.10 Text search on subject and sender email
+- [x] 2.8 Ticket list page with TanStack Table: columns, sorting, paging
+- [x] 2.9 Filter controls on the ticket list, kept in the URL so filtered views can be shared
+- [x] 2.10 Text search on subject and sender email
 - [ ] 2.11 Ticket detail page: header, status, category, assignment, the email body
 - [ ] 2.12 Status, category and assignment controls on the detail page
 - [ ] 2.13 Tests for the ticket API (filters, validation, permissions)

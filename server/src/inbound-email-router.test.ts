@@ -1,0 +1,193 @@
+// POST /api/inbound-email (webhook) against the server-test database.
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'bun:test'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import type { ApiError, InboundEmailResponse } from '@helpdesk/shared'
+import { createApp } from './app.ts'
+import { createAuth } from './auth.ts'
+import { createRequireWebhookSecret } from './require-webhook-secret.ts'
+import { resetTestDb, testDb } from './test/db.ts'
+import { createCredentialUser } from './users.ts'
+
+const auth = createAuth({
+  database: prismaAdapter(testDb, { provider: 'postgresql' }),
+  secret: 'test-secret-that-is-at-least-32-characters-long',
+  baseURL: 'http://127.0.0.1',
+  rateLimit: false,
+})
+
+const secret = 'webhook-secret-that-is-at-least-32-characters'
+
+const email = {
+  from: 'Sam.Student@Uni.Example',
+  fromName: 'Sam Student',
+  subject: 'Cannot log in',
+  body: 'Hi,\n\nI cannot log in.',
+  bodyHtml: '<p>Hi,</p><p>I cannot log in.</p>',
+}
+
+const servers: Server[] = []
+
+/** Starts the app and returns its base URL; `null`: no webhook secret set. */
+async function start(webhookSecret: string | null = secret) {
+  const server = await new Promise<Server>((resolve) => {
+    const s = createApp({
+      checkDatabase: async () => {},
+      auth,
+      db: testDb,
+      webhookSecret: webhookSecret ?? undefined,
+    }).listen(0, () => resolve(s))
+  })
+  servers.push(server)
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+function post(
+  baseUrl: string,
+  body: unknown,
+  headers: Record<string, string> = { 'x-webhook-secret': secret },
+) {
+  return fetch(`${baseUrl}/api/inbound-email`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}
+
+beforeEach(() => resetTestDb())
+afterEach(() => {
+  for (const server of servers.splice(0)) server.close()
+})
+afterAll(() => testDb.$disconnect())
+
+describe('POST /api/inbound-email', () => {
+  test('creates an open, unassigned general question from the email', async () => {
+    const baseUrl = await start()
+    const res = await post(baseUrl, email)
+    expect(res.status).toBe(201)
+    const { ticket } = (await res.json()) as InboundEmailResponse
+
+    const saved = await testDb.ticket.findUniqueOrThrow({
+      where: { id: ticket.id },
+    })
+    expect(saved).toMatchObject({
+      subject: 'Cannot log in',
+      senderEmail: 'sam.student@uni.example',
+      senderName: 'Sam Student',
+      body: 'Hi,\n\nI cannot log in.',
+      bodyHtml: '<p>Hi,</p><p>I cannot log in.</p>',
+      status: TicketStatus.Open,
+      category: TicketCategory.GeneralQuestion,
+      assignedToId: null,
+    })
+  })
+
+  test('without a name or HTML, uses the address as the name', async () => {
+    const baseUrl = await start()
+    const res = await post(baseUrl, {
+      from: 'sam@uni.example',
+      subject: 'Hi',
+      body: 'Hello',
+    })
+    expect(res.status).toBe(201)
+    const saved = await testDb.ticket.findFirstOrThrow()
+    expect(saved.senderName).toBe('sam@uni.example')
+    expect(saved.bodyHtml).toBeNull()
+  })
+
+  test('answers 401 without the right secret and creates nothing', async () => {
+    const baseUrl = await start()
+    const attempts: Record<string, string>[] = [
+      {},
+      { 'x-webhook-secret': '' },
+      { 'x-webhook-secret': 'wrong' },
+      { 'x-webhook-secret': `${secret}x` },
+      { authorization: `Bearer ${secret}` },
+    ]
+    for (const headers of attempts) {
+      const res = await post(baseUrl, email, headers)
+      expect(res.status).toBe(401)
+      expect((await res.json()) as ApiError).toEqual({
+        error: 'Invalid webhook secret.',
+      })
+    }
+    expect(await testDb.ticket.count()).toBe(0)
+  })
+
+  test('a signed-in session is not enough', async () => {
+    const baseUrl = await start()
+    await createCredentialUser(auth, {
+      email: 'admin@example.com',
+      password: 'a-long-password',
+      name: 'Admin',
+      role: Role.Admin,
+    })
+    const signIn = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'admin@example.com',
+        password: 'a-long-password',
+      }),
+    })
+    const cookie = signIn.headers.get('set-cookie')!.split(';')[0]!
+
+    const res = await post(baseUrl, email, { cookie })
+    expect(res.status).toBe(401)
+    expect(await testDb.ticket.count()).toBe(0)
+  })
+
+  test('answers 503 when no secret is configured', async () => {
+    const baseUrl = await start(null)
+    const res = await post(baseUrl, email)
+    expect(res.status).toBe(503)
+    expect(await testDb.ticket.count()).toBe(0)
+  })
+
+  test('answers 400 with the first validation message', async () => {
+    const baseUrl = await start()
+    const res = await post(baseUrl, { ...email, subject: '  ' })
+    expect(res.status).toBe(400)
+    expect((await res.json()) as ApiError).toEqual({
+      error: 'Subject is required.',
+    })
+    expect(await testDb.ticket.count()).toBe(0)
+  })
+
+  test('answers 400 for a body that is not JSON', async () => {
+    const baseUrl = await start()
+    const res = await post(baseUrl, '{not json')
+    expect(res.status).toBe(400)
+    expect((await res.json()) as ApiError).toEqual({ error: 'Invalid JSON.' })
+  })
+
+  test('accepts emails over 100kb and refuses bodies over 1mb', async () => {
+    const baseUrl = await start()
+    let res = await post(baseUrl, { ...email, bodyHtml: 'x'.repeat(500_000) })
+    expect(res.status).toBe(201)
+
+    res = await post(baseUrl, { ...email, bodyHtml: 'x'.repeat(1_100_000) })
+    expect(res.status).toBe(413)
+    expect((await res.json()) as ApiError).toEqual({
+      error: 'Request body too large.',
+    })
+    expect(await testDb.ticket.count()).toBe(1)
+  })
+})
+
+describe('createRequireWebhookSecret', () => {
+  test('refuses a secret shorter than 32 characters', () => {
+    expect(() => createRequireWebhookSecret('short')).toThrow(
+      'WEBHOOK_SECRET must be at least 32 characters.',
+    )
+  })
+})

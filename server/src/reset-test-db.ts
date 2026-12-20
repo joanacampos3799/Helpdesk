@@ -1,6 +1,6 @@
 // Resets the end-to-end test database: drops it, re-applies all migrations,
-// seeds the first admin and adds one agent for the e2e tests. Run by
-// Playwright before it starts the test API:
+// seeds the first admin, adds one agent for the e2e tests and the sample
+// tickets. Run by Playwright before it starts the test API:
 //   bun run e2e:reset   (from server/, loads server/.env.e2e only)
 //
 // Refuses to run unless the database name ends in `_test`, so it can never
@@ -56,4 +56,6 @@ await createCredentialUser(auth, {
   role: Role.Agent,
 })
 console.log(`Created agent ${agent.email}.`)
+const { seedTickets } = await import('./seed-tickets.ts')
+console.log(`Created ${await seedTickets(prisma)} sample tickets.`)
 await prisma.$disconnect()

@@ -1,15 +1,14 @@
 import { queryOptions } from '@tanstack/react-query'
-import axios from 'axios'
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
-import type * as z from 'zod'
 import { createUserSchema, updateUserSchema } from '@helpdesk/shared'
 import type {
-  ApiError,
   CreateUserResponse,
   UpdateUserResponse,
   UsersResponse,
 } from '@helpdesk/shared'
 import { api, throwRouteError } from '@/lib/api'
+import { invalidResult, sendChange } from '@/lib/action-result'
+import type { ActionResult } from '@/lib/action-result'
 import { queryClient } from '@/lib/query-client'
 
 /** GET /api/users (admin only). Shared by the loader and `UsersPage`. */
@@ -33,8 +32,8 @@ export async function usersLoader({ request }: LoaderFunctionArgs) {
   return null
 }
 
-/** What the create and edit actions return to the user form's fetcher. */
-export type UserActionData = { ok: true } | { ok: false; error: string }
+/** What the create, edit and delete actions return to their fetcher. */
+export type UserActionData = ActionResult
 
 /** The form's fields; a field the form didn't send is `undefined`. */
 function userFields(form: FormData) {
@@ -49,14 +48,6 @@ function userFields(form: FormData) {
   }
 }
 
-/** The form's first validation message, for fields the schema rejected. */
-function invalidFields(error: z.ZodError): UserActionData {
-  return {
-    ok: false,
-    error: error.issues[0]?.message ?? 'Check the user details.',
-  }
-}
-
 /**
  * Sends a user change to the API, then refetches the user list so the page
  * shows it. 400 (invalid details), 404 (user gone) and 409 (email taken) come
@@ -67,24 +58,13 @@ async function saveUser(
   request: Request,
   send: () => Promise<unknown>,
 ): Promise<UserActionData> {
-  try {
-    await send()
-  } catch (error) {
-    const status = axios.isAxiosError(error) ? error.response?.status : null
-    if (
-      axios.isAxiosError<ApiError>(error) &&
-      (status === 400 || status === 404 || status === 409)
-    ) {
-      return {
-        ok: false,
-        error: error.response?.data?.error ?? 'Could not save the user.',
-      }
-    }
-    throwRouteError(error, request)
+  const result = await sendChange(request, send, {
+    fallback: 'Could not save the user.',
+  })
+  if (result.ok) {
+    await queryClient.invalidateQueries({ queryKey: usersQuery.queryKey })
   }
-
-  await queryClient.invalidateQueries({ queryKey: usersQuery.queryKey })
-  return { ok: true }
+  return result
 }
 
 /**
@@ -99,7 +79,8 @@ export async function createUserAction({
   const parsed = createUserSchema.safeParse(
     userFields(await request.formData()),
   )
-  if (!parsed.success) return invalidFields(parsed.error)
+  if (!parsed.success)
+    return invalidResult(parsed.error, 'Check the user details.')
   return saveUser(request, () =>
     api.post<CreateUserResponse>('/users', parsed.data),
   )
@@ -116,7 +97,8 @@ export async function updateUserAction({
   const parsed = updateUserSchema.safeParse(
     userFields(await request.formData()),
   )
-  if (!parsed.success) return invalidFields(parsed.error)
+  if (!parsed.success)
+    return invalidResult(parsed.error, 'Check the user details.')
   const { password, ...details } = parsed.data
   return saveUser(request, () =>
     api.patch<UpdateUserResponse>(

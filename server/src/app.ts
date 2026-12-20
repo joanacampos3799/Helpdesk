@@ -6,25 +6,38 @@ import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
+import type { Db } from './prisma.ts'
+import { createInboundEmailRouter } from './inbound-email-router.ts'
 import { createRequireAuth } from './require-auth.ts'
+import { createRequireWebhookSecret } from './require-webhook-secret.ts'
+import { createTicketsRouter } from './tickets-router.ts'
 import { createUsersRouter } from './users-router.ts'
 
 export interface AppDependencies {
   /** Resolves if the database answers, rejects otherwise. */
   checkDatabase: () => Promise<void>
   auth: Auth
+  /** The application database (tickets). */
+  db: Db
   /**
    * Express `trust proxy` setting: how to find the client IP behind reverse
    * proxies (number of hops, or proxy addresses/subnets). Default `false`:
    * the app faces clients directly and X-Forwarded-For is ignored.
    */
   trustProxy?: boolean | number | string
+  /**
+   * Shared secret the email provider sends in the X-Webhook-Secret header
+   * (WEBHOOK_SECRET). Unset: the inbound email webhook answers 503.
+   */
+  webhookSecret?: string
 }
 
 export function createApp({
   checkDatabase,
   auth,
+  db,
   trustProxy = false,
+  webhookSecret,
 }: AppDependencies) {
   const app = express()
   app.set('trust proxy', trustProxy)
@@ -42,6 +55,14 @@ export function createApp({
 
   // Better Auth reads the raw body itself, so it must come before express.json().
   app.all('/api/auth/*splat', toNodeHandler(auth))
+
+  // Webhook for incoming email (POST /api/inbound-email), protected by a
+  // shared secret instead of a session. Before express.json(): it checks the
+  // secret before reading the body, and parses with a larger size limit.
+  app.use(
+    '/api/inbound-email',
+    createInboundEmailRouter(db, createRequireWebhookSecret(webhookSecret)),
+  )
 
   app.use(express.json())
 
@@ -82,6 +103,10 @@ export function createApp({
   // /api/users/:id).
   app.use('/api/users', createUsersRouter(auth, requireAuth))
 
+  // Tickets, for every signed-in user (GET /api/tickets; GET, PATCH
+  // /api/tickets/:id).
+  app.use('/api/tickets', createTicketsRouter(db, requireAuth))
+
   // Unknown API routes return JSON instead of Express's default HTML page.
   app.use('/api', (_req, res) => {
     const body: ApiError = { error: 'Not found' }
@@ -90,6 +115,18 @@ export function createApp({
 
   // Express 5 forwards errors thrown in async handlers here automatically.
   const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+    // The JSON body parser's errors: body too large (413) or not valid JSON
+    // (400). Answered as JSON with a fixed message, without the details.
+    if (err?.type === 'entity.too.large') {
+      const body: ApiError = { error: 'Request body too large.' }
+      res.status(413).json(body)
+      return
+    }
+    if (err?.type === 'entity.parse.failed') {
+      const body: ApiError = { error: 'Invalid JSON.' }
+      res.status(400).json(body)
+      return
+    }
     console.error(err)
     const body: ApiError = { error: 'Internal server error' }
     res.status(500).json(body)

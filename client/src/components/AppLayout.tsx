@@ -1,7 +1,7 @@
-import { Form, Link, NavLink, Outlet, useNavigation } from 'react-router'
+import { Form, Link, Outlet, useNavigation } from 'react-router'
 import { Role } from '@helpdesk/shared'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { NavItem } from '@/components/NavItem'
 import { useCurrentUser } from '@/routes/auth'
 
 /** Page frame for logged-in users: nav bar with links (admin-only ones by role), the user's name and sign out. */
@@ -18,21 +18,8 @@ export function AppLayout() {
             <Link to="/" className="font-semibold">
               Helpdesk
             </Link>
-            {user.role === Role.Admin && (
-              <NavLink
-                to="/users"
-                className={({ isActive }) =>
-                  cn(
-                    'text-sm transition-colors hover:text-foreground',
-                    isActive
-                      ? 'font-medium text-foreground'
-                      : 'text-muted-foreground',
-                  )
-                }
-              >
-                Users
-              </NavLink>
-            )}
+            <NavItem to="/tickets">Tickets</NavItem>
+            {user.role === Role.Admin && <NavItem to="/users">Users</NavItem>}
           </div>
           <div className="flex items-center gap-4">
             <span className="text-sm text-muted-foreground">{user.name}</span>

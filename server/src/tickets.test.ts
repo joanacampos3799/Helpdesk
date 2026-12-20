@@ -1,0 +1,564 @@
+// Ticket API tests against a real PostgreSQL database (TEST_DATABASE_URL,
+// emptied before each test), so filters, sorting and paging run the real SQL.
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'bun:test'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import type {
+  ApiError,
+  TicketResponse,
+  TicketsResponse,
+} from '@helpdesk/shared'
+import { createApp } from './app.ts'
+import { createAuth } from './auth.ts'
+import type { Prisma } from './generated/prisma/client.ts'
+import { resetTestDb, testDb } from './test/db.ts'
+import { createCredentialUser, deleteUser } from './users.ts'
+
+const auth = createAuth({
+  database: prismaAdapter(testDb, { provider: 'postgresql' }),
+  secret: 'test-secret-that-is-at-least-32-characters-long',
+  baseURL: 'http://127.0.0.1',
+  rateLimit: false,
+})
+
+const password = 'a-long-password'
+
+let server: Server
+let baseUrl: string
+
+beforeEach(async () => {
+  await resetTestDb()
+  server = await new Promise<Server>((resolve) => {
+    const s = createApp({
+      checkDatabase: async () => {},
+      auth,
+      db: testDb,
+    }).listen(0, () => resolve(s))
+  })
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+
+afterEach(() => server.close())
+afterAll(() => testDb.$disconnect())
+
+/** Creates a user and signs them in; returns their id and session cookie. */
+async function signedIn(email: string, role: Role = Role.Agent, name = email) {
+  const user = await createCredentialUser(auth, { email, password, name, role })
+  const res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  expect(res.status).toBe(200)
+  const cookie = res.headers.get('set-cookie')!.split(';')[0]!
+  return { id: user.id, cookie }
+}
+
+let created = 0
+
+/** Inserts a ticket; each one is created a minute after the previous one. */
+async function ticket(data: Partial<Prisma.TicketUncheckedCreateInput> = {}) {
+  created++
+  return testDb.ticket.create({
+    data: {
+      subject: `Ticket ${created}`,
+      body: `Body ${created}`,
+      senderEmail: `student${created}@uni.example`,
+      senderName: `Student ${created}`,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, created)),
+      ...data,
+    },
+  })
+}
+
+function get(path: string, cookie?: string) {
+  return fetch(`${baseUrl}${path}`, { headers: cookie ? { cookie } : {} })
+}
+
+function patch(path: string, cookie: string, body: unknown) {
+  return fetch(`${baseUrl}${path}`, {
+    method: 'PATCH',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+async function list(query: string, cookie: string) {
+  const res = await get(`/api/tickets${query}`, cookie)
+  expect(res.status).toBe(200)
+  return (await res.json()) as TicketsResponse
+}
+
+/** The subjects of a page of tickets, in order. */
+async function subjects(query: string, cookie: string) {
+  return (await list(query, cookie)).tickets.map((t) => t.subject)
+}
+
+describe('without a session', () => {
+  test('every ticket route answers 401', async () => {
+    const { id } = await ticket()
+    for (const res of [
+      await get('/api/tickets'),
+      await get(`/api/tickets/${id}`),
+      await fetch(`${baseUrl}/api/tickets/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: TicketStatus.Closed }),
+      }),
+    ]) {
+      expect(res.status).toBe(401)
+    }
+    expect((await testDb.ticket.findUnique({ where: { id } }))?.status).toBe(
+      TicketStatus.Open,
+    )
+  })
+})
+
+describe('GET /api/tickets', () => {
+  test('agents and the admin see the tickets, newest first by default', async () => {
+    const agent = await signedIn('agent@example.com')
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    await ticket({ subject: 'Older' })
+    await ticket({ subject: 'Newer' })
+
+    expect(await subjects('', agent.cookie)).toEqual(['Newer', 'Older'])
+    expect(await subjects('', admin.cookie)).toEqual(['Newer', 'Older'])
+  })
+
+  test('returns the list fields, with the assignee name but not their email', async () => {
+    const { cookie } = await signedIn('agent@example.com', Role.Agent, 'Ana')
+    const assignee = await signedIn('bo@example.com', Role.Agent, 'Bo')
+    await ticket({
+      subject: 'Refund please',
+      status: TicketStatus.Resolved,
+      category: TicketCategory.RefundRequest,
+      senderEmail: 'sam@uni.example',
+      senderName: 'Sam',
+      assignedToId: assignee.id,
+    })
+
+    const body = await list('', cookie)
+    expect(body.total).toBe(1)
+    expect(body.tickets[0]).toEqual({
+      id: expect.any(Number),
+      subject: 'Refund please',
+      status: TicketStatus.Resolved,
+      category: TicketCategory.RefundRequest,
+      senderEmail: 'sam@uni.example',
+      senderName: 'Sam',
+      assignedTo: { id: assignee.id, name: 'Bo' },
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    })
+  })
+
+  test('pages the results and reports the total', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (let i = 0; i < 5; i++) await ticket()
+
+    const page1 = await list('?pageSize=2&sort=id&order=asc', cookie)
+    expect(page1).toMatchObject({ total: 5, page: 1, pageSize: 2 })
+    const page3 = await list('?pageSize=2&page=3&sort=id&order=asc', cookie)
+    expect(page3.tickets).toHaveLength(1)
+    expect(page3.tickets[0]!.id).toBeGreaterThan(page1.tickets[1]!.id)
+    const beyond = await list('?pageSize=2&page=4', cookie)
+    expect(beyond).toMatchObject({ total: 5, tickets: [] })
+  })
+
+  test('filters by status', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket({ subject: 'Open one' })
+    await ticket({ subject: 'Closed one', status: TicketStatus.Closed })
+
+    expect(await subjects('?status=closed', cookie)).toEqual(['Closed one'])
+    expect(await subjects('?status=open', cookie)).toEqual(['Open one'])
+  })
+
+  test('filters by category, and `none` finds uncategorized tickets', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket({ subject: 'Refund', category: TicketCategory.RefundRequest })
+    await ticket({
+      subject: 'Tech',
+      category: TicketCategory.TechnicalQuestion,
+    })
+    await ticket({ subject: 'Unsorted', category: null })
+
+    expect(await subjects('?category=refund_request', cookie)).toEqual([
+      'Refund',
+    ])
+    expect(await subjects('?category=none', cookie)).toEqual(['Unsorted'])
+  })
+
+  test('filters by assignee: me, unassigned or a user id', async () => {
+    const me = await signedIn('me@example.com')
+    const other = await signedIn('other@example.com')
+    await ticket({ subject: 'Mine', assignedToId: me.id })
+    await ticket({ subject: 'Theirs', assignedToId: other.id })
+    await ticket({ subject: 'Nobody' })
+
+    expect(await subjects('?assignee=me', me.cookie)).toEqual(['Mine'])
+    expect(await subjects('?assignee=me', other.cookie)).toEqual(['Theirs'])
+    expect(await subjects('?assignee=unassigned', me.cookie)).toEqual([
+      'Nobody',
+    ])
+    expect(await subjects(`?assignee=${other.id}`, me.cookie)).toEqual([
+      'Theirs',
+    ])
+  })
+
+  test('searches subject and sender email, ignoring case', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket({ subject: 'Cannot log in to Moodle' })
+    await ticket({ subject: 'Fees', senderEmail: 'moodle.fan@uni.example' })
+    await ticket({ subject: 'Library card' })
+
+    expect(await subjects('?q=MOODLE&sort=id&order=asc', cookie)).toEqual([
+      'Cannot log in to Moodle',
+      'Fees',
+    ])
+    expect(await subjects('?q=%20%20library%20', cookie)).toEqual([
+      'Library card',
+    ])
+  })
+
+  test('combines filters', async () => {
+    const { cookie, id } = await signedIn('agent@example.com')
+    await ticket({
+      subject: 'Match',
+      status: TicketStatus.Open,
+      assignedToId: id,
+    })
+    await ticket({
+      subject: 'Wrong status',
+      status: TicketStatus.Closed,
+      assignedToId: id,
+    })
+    await ticket({ subject: 'Not mine', status: TicketStatus.Open })
+
+    expect(await subjects('?status=open&assignee=me', cookie)).toEqual([
+      'Match',
+    ])
+  })
+
+  test('sorts by each field in both directions', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket({ subject: 'B', status: TicketStatus.Closed })
+    await ticket({ subject: 'A', status: TicketStatus.Open })
+    await ticket({ subject: 'C', status: TicketStatus.Resolved })
+
+    expect(await subjects('?sort=subject&order=asc', cookie)).toEqual([
+      'A',
+      'B',
+      'C',
+    ])
+    expect(await subjects('?sort=subject&order=desc', cookie)).toEqual([
+      'C',
+      'B',
+      'A',
+    ])
+    expect(await subjects('?sort=id&order=asc', cookie)).toEqual([
+      'B',
+      'A',
+      'C',
+    ])
+    expect(await subjects('?sort=createdAt&order=asc', cookie)).toEqual([
+      'B',
+      'A',
+      'C',
+    ])
+    // Statuses sort in workflow order: open, resolved, closed.
+    expect(await subjects('?sort=status&order=asc', cookie)).toEqual([
+      'A',
+      'C',
+      'B',
+    ])
+    expect(await subjects('?sort=status&order=desc', cookie)).toEqual([
+      'B',
+      'C',
+      'A',
+    ])
+  })
+
+  test('sorts by category with uncategorized tickets last either way', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket({ subject: 'None', category: null })
+    await ticket({ subject: 'Refund', category: TicketCategory.RefundRequest })
+    await ticket({
+      subject: 'General',
+      category: TicketCategory.GeneralQuestion,
+    })
+
+    expect(await subjects('?sort=category&order=asc', cookie)).toEqual([
+      'General',
+      'Refund',
+      'None',
+    ])
+    expect(await subjects('?sort=category&order=desc', cookie)).toEqual([
+      'Refund',
+      'General',
+      'None',
+    ])
+  })
+
+  test('sorts by last update', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const first = await ticket({ subject: 'Touched' })
+    await ticket({ subject: 'Untouched' })
+    await testDb.ticket.update({
+      where: { id: first.id },
+      data: { status: TicketStatus.Resolved },
+    })
+
+    expect(await subjects('?sort=updatedAt&order=desc', cookie)).toEqual([
+      'Touched',
+      'Untouched',
+    ])
+  })
+
+  test('empty parameters count as not given', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    await ticket()
+    const body = await list('?status=&category=&assignee=&q=', cookie)
+    expect(body.total).toBe(1)
+  })
+
+  test('invalid parameters answer 400 with a message', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const query of [
+      '?status=pending',
+      '?category=billing',
+      '?sort=password',
+      '?order=up',
+      '?page=0',
+      '?page=abc',
+      '?pageSize=101',
+      '?status=open&status=closed',
+    ]) {
+      const res = await get(`/api/tickets${query}`, cookie)
+      expect(res.status, query).toBe(400)
+      expect(((await res.json()) as ApiError).error, query).toBeString()
+    }
+  })
+})
+
+describe('GET /api/tickets/:id', () => {
+  test('returns the ticket with its body and HTML body', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket({
+      subject: 'Help',
+      senderEmail: 'sam@uni.example',
+      senderName: 'Sam',
+      body: 'First\nline two',
+      bodyHtml: '<p>First<br>line two</p>',
+    })
+
+    const res = await get(`/api/tickets/${id}`, cookie)
+    expect(res.status).toBe(200)
+    const { ticket: body } = (await res.json()) as TicketResponse
+    expect(body).toMatchObject({
+      id,
+      subject: 'Help',
+      senderEmail: 'sam@uni.example',
+      senderName: 'Sam',
+      body: 'First\nline two',
+      bodyHtml: '<p>First<br>line two</p>',
+    })
+  })
+
+  test('returns a null HTML body when the email had none', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    const res = await get(`/api/tickets/${id}`, cookie)
+    const { ticket: body } = (await res.json()) as TicketResponse
+    expect(body.bodyHtml).toBeNull()
+  })
+
+  test('a new ticket is a general question unless given a category', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    const res = await get(`/api/tickets/${id}`, cookie)
+    const { ticket: body } = (await res.json()) as TicketResponse
+    expect(body.category).toBe(TicketCategory.GeneralQuestion)
+  })
+
+  test('answers 404 for a missing ticket or an id that is not a number', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const id of ['999', 'abc', '0', '-1', '1.5', '99999999999']) {
+      const res = await get(`/api/tickets/${id}`, cookie)
+      expect(res.status, id).toBe(404)
+      expect(await res.json()).toEqual({ error: 'Ticket not found.' })
+    }
+  })
+})
+
+describe('PATCH /api/tickets/:id', () => {
+  test('changes the status and category, and can clear the category', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    let res = await patch(`/api/tickets/${id}`, cookie, {
+      status: TicketStatus.Resolved,
+      category: TicketCategory.TechnicalQuestion,
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as TicketResponse).ticket).toMatchObject({
+      status: TicketStatus.Resolved,
+      category: TicketCategory.TechnicalQuestion,
+    })
+
+    res = await patch(`/api/tickets/${id}`, cookie, { category: null })
+    expect(res.status).toBe(200)
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.category).toBeNull()
+    expect(saved.status).toBe(TicketStatus.Resolved)
+  })
+
+  test('an agent can take an unassigned ticket and give it back', async () => {
+    const agent = await signedIn('agent@example.com', Role.Agent, 'Ana')
+    const { id } = await ticket()
+
+    let res = await patch(`/api/tickets/${id}`, agent.cookie, {
+      assignedToId: agent.id,
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as TicketResponse).ticket.assignedTo).toEqual({
+      id: agent.id,
+      name: 'Ana',
+    })
+
+    res = await patch(`/api/tickets/${id}`, agent.cookie, {
+      assignedToId: null,
+    })
+    expect(res.status).toBe(200)
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.assignedToId).toBeNull()
+  })
+
+  test("an agent can't assign someone else or touch another agent's assignment", async () => {
+    const agent = await signedIn('agent@example.com')
+    const other = await signedIn('other@example.com')
+    const unassigned = await ticket()
+    const theirs = await ticket({ assignedToId: other.id })
+
+    const attempts: [number, string | null][] = [
+      [unassigned.id, other.id], // assign someone else
+      [theirs.id, agent.id], // take another agent's ticket
+      [theirs.id, null], // unassign another agent
+    ]
+    for (const [id, assignedToId] of attempts) {
+      const res = await patch(`/api/tickets/${id}`, agent.cookie, {
+        assignedToId,
+      })
+      expect(res.status).toBe(403)
+      expect(((await res.json()) as ApiError).error).toBe(
+        'You can only assign unassigned tickets to yourself.',
+      )
+    }
+    expect(
+      (await testDb.ticket.findUniqueOrThrow({ where: { id: unassigned.id } }))
+        .assignedToId,
+    ).toBeNull()
+    expect(
+      (await testDb.ticket.findUniqueOrThrow({ where: { id: theirs.id } }))
+        .assignedToId,
+    ).toBe(other.id)
+  })
+
+  test('a refused assignment changes nothing else in the same request', async () => {
+    const agent = await signedIn('agent@example.com')
+    const other = await signedIn('other@example.com')
+    const { id } = await ticket({ assignedToId: other.id })
+
+    const res = await patch(`/api/tickets/${id}`, agent.cookie, {
+      status: TicketStatus.Closed,
+      assignedToId: agent.id,
+    })
+    expect(res.status).toBe(403)
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.status).toBe(TicketStatus.Open)
+  })
+
+  test("an agent may change the status of another agent's ticket", async () => {
+    const agent = await signedIn('agent@example.com')
+    const other = await signedIn('other@example.com')
+    const { id } = await ticket({ assignedToId: other.id })
+
+    const res = await patch(`/api/tickets/${id}`, agent.cookie, {
+      status: TicketStatus.Resolved,
+      // Sending the current assignee unchanged is not a reassignment.
+      assignedToId: other.id,
+    })
+    expect(res.status).toBe(200)
+  })
+
+  test('the admin can assign anyone, reassign and unassign', async () => {
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    const a = await signedIn('a@example.com')
+    const b = await signedIn('b@example.com')
+    const { id } = await ticket()
+
+    for (const assignedToId of [a.id, b.id, admin.id, null]) {
+      const res = await patch(`/api/tickets/${id}`, admin.cookie, {
+        assignedToId,
+      })
+      expect(res.status).toBe(200)
+      const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+      expect(saved.assignedToId).toBe(assignedToId)
+    }
+  })
+
+  test('a deleted or unknown user cannot be assigned', async () => {
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    const gone = await signedIn('gone@example.com')
+    await deleteUser(auth, gone.id)
+    const { id } = await ticket()
+
+    for (const assignedToId of [gone.id, 'no-such-user']) {
+      const res = await patch(`/api/tickets/${id}`, admin.cookie, {
+        assignedToId,
+      })
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as ApiError).error).toBe(
+        'That user cannot be assigned tickets.',
+      )
+    }
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.assignedToId).toBeNull()
+  })
+
+  test('answers 400 for an invalid or empty body', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    for (const body of [
+      {},
+      { status: 'pending' },
+      { category: 'billing' },
+      { assignedToId: '' },
+      { assignedToId: 42 },
+    ]) {
+      const res = await patch(`/api/tickets/${id}`, cookie, body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+  })
+
+  test('answers 404 for a missing ticket', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const id of ['999', 'abc']) {
+      const res = await patch(`/api/tickets/${id}`, cookie, {
+        status: TicketStatus.Closed,
+      })
+      expect(res.status).toBe(404)
+    }
+  })
+})

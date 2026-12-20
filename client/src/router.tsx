@@ -6,6 +6,8 @@ import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { RouteError } from '@/components/RouteError'
 import { HomePage } from '@/pages/HomePage'
 import { LoginPage } from '@/pages/LoginPage'
+import { TicketPage } from '@/pages/TicketPage'
+import { TicketsPage } from '@/pages/TicketsPage'
 import { UsersPage } from '@/pages/UsersPage'
 import {
   APP_ROUTE_ID,
@@ -14,6 +16,7 @@ import {
   logoutAction,
   sessionLoader,
 } from '@/routes/auth'
+import { ticketAction, ticketLoader, ticketsLoader } from '@/routes/tickets'
 import { createUserAction, userAction, usersLoader } from '@/routes/users'
 
 export const router = createBrowserRouter([
@@ -40,6 +43,19 @@ export const router = createBrowserRouter([
             Component: AppLayout,
             children: [
               { index: true, Component: HomePage },
+              // Tickets: every signed-in user (the API checks who may
+              // assign whom).
+              {
+                path: '/tickets',
+                Component: TicketsPage,
+                loader: ticketsLoader,
+              },
+              {
+                path: '/tickets/:ticketId',
+                Component: TicketPage,
+                loader: ticketLoader,
+                action: ticketAction,
+              },
               {
                 // Admin-only pages. This only hides them in the UI; the API
                 // must check the role too.

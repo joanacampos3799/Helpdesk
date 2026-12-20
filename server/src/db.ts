@@ -1,7 +1,6 @@
-import { PrismaPg } from '@prisma/adapter-pg'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
-import { PrismaClient } from './generated/prisma/client.ts'
 import { createAuth } from './auth.ts'
+import { createPrisma } from './prisma.ts'
 
 const connectionString = process.env.DATABASE_URL
 if (!connectionString) {
@@ -10,13 +9,7 @@ if (!connectionString) {
   )
 }
 
-const adapter = new PrismaPg({
-  connectionString,
-  // Fail fast instead of waiting forever when the database is unreachable.
-  connectionTimeoutMillis: 5_000,
-})
-
-export const prisma = new PrismaClient({ adapter })
+export const prisma = createPrisma(connectionString)
 
 // Also the config file for the Better Auth CLI, which looks for an exported `auth`.
 export const auth = createAuth({

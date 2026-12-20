@@ -12,6 +12,7 @@ import type {
 import { memoryAdapter } from 'better-auth/adapters/memory'
 import { createApp, type AppDependencies } from './app.ts'
 import { createAuth } from './auth.ts'
+import { testDb } from './test/db.ts'
 
 let server: Server | undefined
 
@@ -83,12 +84,19 @@ async function createUserAndSignIn(
   return { user, cookie }
 }
 
-const databaseUp: AppDependencies = { checkDatabase: async () => {}, auth }
+// These tests don't touch tickets; `db` is the (lazily connected) test
+// database only because createApp() requires one.
+const databaseUp: AppDependencies = {
+  checkDatabase: async () => {},
+  auth,
+  db: testDb,
+}
 const databaseDown: AppDependencies = {
   checkDatabase: async () => {
     throw new Error('connection refused')
   },
   auth,
+  db: testDb,
 }
 
 describe('GET /api/health', () => {

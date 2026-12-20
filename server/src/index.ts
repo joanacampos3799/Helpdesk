@@ -12,7 +12,10 @@ function parseTrustProxy(value: string | undefined): number | string | false {
 const app = createApp({
   checkDatabase,
   auth,
+  db: prisma,
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  // Empty counts as unset: the webhook then answers 503.
+  webhookSecret: process.env.WEBHOOK_SECRET || undefined,
 })
 
 const server = app.listen(port, () => {

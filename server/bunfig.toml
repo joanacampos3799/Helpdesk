@@ -1,0 +1,3 @@
+[test]
+# Creates and migrates the server-test database (TEST_DATABASE_URL) first.
+preload = ["./src/test/setup-db.ts"]

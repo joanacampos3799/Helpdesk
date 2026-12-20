@@ -1,6 +1,5 @@
 import { Router } from 'express'
-import type { RequestHandler, Response } from 'express'
-import type * as z from 'zod'
+import type { RequestHandler } from 'express'
 import { createUserSchema, Role, updateUserSchema } from '@helpdesk/shared'
 import type {
   ApiError,
@@ -11,16 +10,9 @@ import type {
 import type { Auth } from './auth.ts'
 import { requireRole } from './require-auth.ts'
 import { createAgent, deleteUser, listUsers, updateUser } from './users.ts'
+import { validate } from './validation.ts'
 
 const EMAIL_TAKEN = 'A user with this email already exists.'
-
-/** 400 with the first validation message, for a body the schema rejected. */
-function sendInvalidBody(res: Response, error: z.ZodError) {
-  const body: ApiError = {
-    error: error.issues[0]?.message ?? 'Invalid user details.',
-  }
-  res.status(400).json(body)
-}
 
 /**
  * The admin's user-management endpoints, mounted at /api/users by
@@ -40,13 +32,10 @@ export function createUsersRouter(auth: Auth, requireAuth: RequestHandler) {
   // POST /api/users: create an agent (name, email, password). The role is
   // never taken from the body.
   router.post('/', async (req, res) => {
-    const parsed = createUserSchema.safeParse(req.body)
-    if (!parsed.success) {
-      sendInvalidBody(res, parsed.error)
-      return
-    }
+    const details = validate(createUserSchema, req.body, res)
+    if (!details) return
 
-    const user = await createAgent(auth, parsed.data)
+    const user = await createAgent(auth, details)
     if (!user) {
       const body: ApiError = { error: EMAIL_TAKEN }
       res.status(409).json(body)
@@ -61,13 +50,10 @@ export function createUsersRouter(auth: Auth, requireAuth: RequestHandler) {
   // given (which signs the user out everywhere but this request's session).
   // The role is never taken from the body.
   router.patch('/:id', async (req, res) => {
-    const parsed = updateUserSchema.safeParse(req.body)
-    if (!parsed.success) {
-      sendInvalidBody(res, parsed.error)
-      return
-    }
+    const changes = validate(updateUserSchema, req.body, res)
+    if (!changes) return
 
-    const result = await updateUser(auth, req.params.id, parsed.data, {
+    const result = await updateUser(auth, req.params.id, changes, {
       keepSessionToken: res.locals.session.token,
     })
     if (!result.ok) {

@@ -18,8 +18,13 @@ export const testAdmin: TestUser = {
 }
 
 export interface RenderWithQueryOptions {
-  /** URL to render; the component is the route at this path. Default `/`. */
+  /**
+   * Route path of the page (may have params, e.g. `/tickets/:ticketId`).
+   * Default `/`.
+   */
   path?: string
+  /** URL to open, if it differs from `path` (e.g. `/tickets/7?tab=x`). */
+  url?: string
   /** The signed-in user for `useCurrentUser()`. Default `testAdmin`. */
   user?: TestUser
   /**
@@ -53,6 +58,7 @@ export function renderWithQuery(
   Component: ComponentType,
   {
     path = '/',
+    url = path,
     user = testAdmin,
     seed,
     action,
@@ -76,7 +82,7 @@ export function renderWithQuery(
       },
     ],
     {
-      initialEntries: [path],
+      initialEntries: [url],
       hydrationData: { loaderData: { [APP_ROUTE_ID]: session } },
     },
   )

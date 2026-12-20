@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseEnv } from 'node:util'
 import { test as base, expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { APIRequestContext, Page } from '@playwright/test'
 
 export { expect }
 
@@ -77,6 +77,75 @@ export function testUser(role: TestRole): TestUser {
         password: requiredVar('E2E_AGENT_PASSWORD'),
         name: requiredVar('E2E_AGENT_NAME'),
       }
+}
+
+/** Header that carries the inbound email webhook's shared secret. */
+export const WEBHOOK_SECRET_HEADER = 'X-Webhook-Secret'
+
+/**
+ * The inbound email webhook's shared secret (WEBHOOK_SECRET in
+ * server/.env.e2e, which the test API also reads).
+ */
+export function webhookSecret(): string {
+  const secret = requiredVar('WEBHOOK_SECRET')
+  if (secret.length < 32) {
+    throw new Error(
+      'WEBHOOK_SECRET in server/.env.e2e must be at least 32 characters (the API refuses a shorter one).',
+    )
+  }
+  return secret
+}
+
+/**
+ * URL of the test API (BETTER_AUTH_URL in server/.env.e2e). The webhook is
+ * called on it directly, as the email provider would, not through the client.
+ */
+export function apiUrl(): string {
+  return requiredVar('BETTER_AUTH_URL')
+}
+
+/** Body of POST /api/inbound-email (InboundEmail in @helpdesk/shared). */
+export interface InboundEmailBody {
+  from: string
+  fromName?: string
+  subject: string
+  body: string
+  bodyHtml?: string
+}
+
+/** Answer of POST /api/inbound-email (InboundEmailResponse). */
+export interface InboundEmailResult {
+  ticket: { id: number }
+}
+
+/** A valid inbound email whose subject and sender no other test uses. */
+export function newInboundEmail(
+  overrides: Partial<InboundEmailBody> = {},
+): InboundEmailBody {
+  const suffix = randomUUID()
+  const short = suffix.slice(0, 8)
+  return {
+    from: `student-${short}@uni.example`,
+    fromName: `Student ${short}`,
+    subject: `E2E inbound ${suffix}`,
+    body: `I cannot open my course materials. (${short})`,
+    ...overrides,
+  }
+}
+
+/**
+ * Number of tickets whose subject or sender email contains `text`, as a
+ * signed-in user sees them (GET /api/tickets?q=). `request` must carry a
+ * session, e.g. `page.request` with a saved storageState.
+ */
+export async function countTickets(
+  request: APIRequestContext,
+  text: string,
+): Promise<number> {
+  const res = await request.get('/api/tickets', { params: { q: text } })
+  expect(res.status(), 'GET /api/tickets as a signed-in user').toBe(200)
+  const body = (await res.json()) as { total: number }
+  return body.total
 }
 
 /** An address no seeded user has. */
@@ -159,6 +228,11 @@ interface Fixtures {
    * in as another user while `page` stays signed in.
    */
   otherPage: Page
+  /**
+   * A request context for the inbound email webhook: no cookies and the test
+   * API itself as `baseURL`, like the email provider calling it.
+   */
+  webhook: APIRequestContext
 }
 
 export const test = base.extend<Fixtures>({
@@ -182,5 +256,13 @@ export const test = base.extend<Fixtures>({
     })
     await provide(await context.newPage())
     await context.close()
+  },
+  webhook: async ({ playwright }, provide) => {
+    const context = await playwright.request.newContext({
+      baseURL: apiUrl(),
+      storageState: SIGNED_OUT,
+    })
+    await provide(context)
+    await context.dispose()
   },
 })

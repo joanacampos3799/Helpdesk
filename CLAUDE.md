@@ -64,17 +64,17 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 - `helmet()` sets security headers on every response and removes `X-Powered-By`.
 - `trustedOrigins` is `CLIENT_ORIGIN`. A request from any other origin fails with "Invalid origin".
 - Auth tables (`user`, `session`, `account`, `verification`) are hand-written in `schema.prisma` to match Better Auth's core schema. If a plugin or additional field adds columns, add them there and run `bun run db:migrate`.
-- Env (in `server/.env`): `BETTER_AUTH_SECRET` (at least 32 characters, e.g. `openssl rand -base64 32`), `BETTER_AUTH_URL` (the API's URL), `CLIENT_ORIGIN` (the browser origin), `TRUST_PROXY` (only behind a reverse proxy). In production also set `NODE_ENV=production`. `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` for `bun run db:seed`.
+- Env (in `server/.env`): `BETTER_AUTH_SECRET` (at least 32 characters, e.g. `openssl rand -base64 32`), `BETTER_AUTH_URL` (the API's URL), `CLIENT_ORIGIN` (the browser origin), `TRUST_PROXY` (only behind a reverse proxy). `WEBHOOK_SECRET` (at least 32 characters) for the inbound email webhook. In production also set `NODE_ENV=production`. `SEED_EMAIL` / `SEED_PASSWORD` / `SEED_NAME` for `bun run db:seed`.
 
 ### Roles
 
 - `admin` and `agent`, stored in `user.role` (Prisma `enum Role`, default `agent`). Declared in `createAuth()` as a user additional field with `input: false`, so it is on `session.user` / `res.locals.user` and no auth endpoint accepts it from the client (a test covers this).
-- The values must match in four places: the Prisma enum, the `Role` const object in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/lib/auth-client.ts`. In code use `Role.Admin` / `Role.Agent`, never string literals.
+- The values must match in four places: the Prisma enum, the `Role` enum in `@helpdesk/shared`, the field type in `server/src/auth.ts`, and `inferAdditionalFields` in `client/src/lib/auth-client.ts`. `server/src/enum-check.ts` fails the typecheck if a shared enum (`Role`, `TicketStatus`, `TicketCategory`) and its Prisma enum differ. In code use `Role.Admin` / `Role.Agent`, never string literals.
 - Change a user's role only from server code (Prisma or the internal adapter). There is exactly **one admin**. The seed creates them, or promotes the `SEED_EMAIL` user if they already exist; if a different user is already the admin it refuses, changes nothing and exits 1 (e.g. after the admin changed their email in the app: set `SEED_EMAIL` to their new email). Nothing in the app or API can make someone an admin.
 
 ### Protecting API routes
 
-- `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 with an `ApiError` body without a valid session; otherwise `res.locals.user` and `res.locals.session` are set (typed via `Express.Locals`). Every route except `/api/health` and `/api/auth/*` needs it.
+- `requireAuth` (from `createRequireAuth(auth)` in `server/src/require-auth.ts`): 401 with an `ApiError` body without a valid session; otherwise `res.locals.user` and `res.locals.session` are set (typed via `Express.Locals`). Every route except `/api/health`, `/api/auth/*` and webhooks needs it.
 - Admin-only routes must check the role on the server too, not just hide the page: put `requireRole(Role.Admin)` (in `server/src/require-auth.ts`) after `requireAuth`; it answers 403 with an `ApiError`. Test each admin route for 401, 403 and success, as `GET /api/users` does.
 - User endpoints live in their own Express router: `createUsersRouter(auth, requireAuth)` in `server/src/users-router.ts`, mounted at `/api/users` by `createApp()`. The router applies `requireAuth` and `requireRole(Role.Admin)` to all its routes; the logic behind them (`listUsers`, `createAgent`) is in `server/src/users.ts`. Add new `/api/users/...` endpoints there. Group other features the same way (one `<feature>-router.ts` per resource, mounted in `createApp()`).
 - `GET /api/users` (admin only) returns `UsersResponse`: every user sorted by name, via `listUsers()` in `server/src/users.ts` (Better Auth's `internalAdapter.listUsers`, so it works with the in-memory test adapter; capped at `USER_LIST_LIMIT`, no pagination yet).
@@ -88,6 +88,8 @@ Better Auth, email and password only. No public sign-up, no social login, no Bet
 - Validation shared by client and server: `createUserSchema` / `updateUserSchema` (Zod, built from the same field rules) lives in `@helpdesk/shared` (which depends on `zod`), so the form and the API check the same rules (name ≥ 3 after trim, email, password 8–`PASSWORD_MAX_LENGTH`). Put a schema there whenever the server validates the same body as a client form.
 - Treat any role other than `admin` as `agent` (least privilege), as `/api/me` does.
 - `GET /api/me` returns the current user as `MeResponse` (from `@helpdesk/shared`).
+- Webhooks (called by other services, not users) use `requireWebhookSecret` instead of `requireAuth`: `createRequireWebhookSecret(secret)` in `server/src/require-webhook-secret.ts` compares the `X-Webhook-Secret` header with `WEBHOOK_SECRET` in constant time; 401 if it is missing or wrong, 503 if no secret is configured, and it throws at startup if the secret is under 32 characters. Mount webhook routers before `express.json()`, put the secret check before the body parser, and give them their own size limit.
+- `POST /api/inbound-email` (webhook, `server/src/inbound-email-router.ts`): an `InboundEmail` (`inboundEmailSchema` in `@helpdesk/shared`) becomes a new ticket via `createTicketFromEmail()` in `server/src/tickets.ts` (open, unassigned, General Question; the address is the name if there is no `fromName`; the sender email is lowercased). Answers 201 `InboundEmailResponse`, 400 with the first validation message or `Invalid JSON.`, 413 over 1 MB, 401, or 503.
 
 ### Client
 
@@ -178,11 +180,13 @@ Client components and pages are tested with Vitest, React Testing Library and je
 ## Conventions
 
 - TypeScript everywhere; strict mode. Use `import type` for type-only imports (`verbatimModuleSyntax` is on).
+- Fixed sets of values in `@helpdesk/shared` are TypeScript string enums (`export enum TicketStatus { Open = 'open' }`); validate them with `z.enum(TheEnum)`. Prisma returns its enums as plain strings, which TypeScript won't assign to a shared enum: cast them (`ticket.status as TicketStatus`) and keep `enum-check.ts` in step. The client's `tsconfig.app.json` has no `erasableSyntaxOnly`, because enums are not erasable syntax.
 - Relative imports in the server include the `.ts` extension (`./app.ts`).
 - Components used by one feature's pages go in a folder named after it, under `client/src/components/` (the Users page's are in `components/users/`); shared ones stay at the top of `components/`. Pages stay in `client/src/pages/`.
 - React component files are named after their component in PascalCase (`AppLayout.tsx`, `LoginPage.tsx`). Exception: shadcn's generated files in `client/src/components/ui/` keep the lowercase names its CLI writes (`button.tsx`).
 - Prettier style: no semicolons, single quotes. Files use LF line endings (`.gitattributes`).
 - Linting is oxlint, not ESLint (typescript-eslint does not support TypeScript 7).
+- Validate request input in routers with `validate(schema, req.body, res)` from `server/src/validation.ts` (also for `req.query`): it returns the parsed data, or answers 400 `ApiError` with the first validation message and returns `undefined`, so the handler does `const data = validate(...); if (!data) return`. Don't call `safeParse` in handlers.
 - Express 5 forwards errors thrown in async handlers to the error handler; don't wrap handlers in try/catch just to call `next(err)`.
 - Server tests use `bun:test` and start the app on port 0.
 - Client component tests: Vitest with React Testing Library; see [Component tests](#component-tests). Add or update them when building or changing a page or component.

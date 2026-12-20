@@ -18,21 +18,22 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model User {
-  id            String    @id
-  name          String
-  email         String
-  emailVerified Boolean   @default(false)
-  image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @default(now()) @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  role          Role      @default(agent)
+  id              String    @id
+  name            String
+  email           String
+  emailVerified   Boolean   @default(false)
+  image           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
+  sessions        Session[]
+  accounts        Account[]
+  role            Role      @default(agent)
   // Soft delete (see deleteUser() in src/users.ts): set when the admin deletes
   // the user. The row stays; `email` is replaced by a placeholder so the
   // address can be reused, and the original is kept in `deletedEmail`.
-  deletedAt     DateTime?
-  deletedEmail  String?
+  deletedAt       DateTime?
+  deletedEmail    String?
+  assignedTickets Ticket[]
 
   @@unique([email])
   @@map("user")
@@ -91,4 +92,46 @@ model Verification {
 enum Role {
   admin
   agent
+}
+
+// ---------------------------------------------------------------------------
+// Tickets. Enum values match the constants in @helpdesk/shared.
+// ---------------------------------------------------------------------------
+
+model Ticket {
+  // Also the ticket number people see ("#123").
+  id           Int             @id @default(autoincrement())
+  subject      String
+  status       TicketStatus    @default(open)
+  // New tickets start as a general question; an agent (or the AI, later)
+  // changes it. Null = uncategorized.
+  category     TicketCategory? @default(general_question)
+  senderEmail  String
+  senderName   String
+  // The email's plain-text body, and its HTML version if it had one.
+  body         String
+  bodyHtml     String?
+  // Deleted users stay in the table (soft delete), so assignments survive.
+  assignedToId String?
+  assignedTo   User?           @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([status])
+  @@index([category])
+  @@index([assignedToId])
+  @@index([createdAt])
+  @@map("ticket")
+}
+
+enum TicketStatus {
+  open
+  resolved
+  closed
+}
+
+enum TicketCategory {
+  general_question
+  technical_question
+  refund_request
 }

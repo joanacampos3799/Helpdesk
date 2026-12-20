@@ -10,15 +10,12 @@ export interface HealthResponse {
 
 /**
  * User roles. Same values as the `Role` enum in the Prisma schema.
- * A const object rather than a TypeScript `enum`, so it is plain JavaScript
- * and the values stay ordinary strings in JSON.
+ * A string enum, so the values are ordinary strings in JSON.
  */
-export const Role = {
-  Admin: 'admin',
-  Agent: 'agent',
-} as const
-
-export type Role = (typeof Role)[keyof typeof Role]
+export enum Role {
+  Admin = 'admin',
+  Agent = 'agent',
+}
 
 /** GET /api/me: the logged-in user. */
 export interface MeResponse {
@@ -107,4 +104,178 @@ export interface UpdateUserResponse {
 
 export interface ApiError {
   error: string
+}
+
+// ---------------------------------------------------------------------------
+// Tickets. Values match the Prisma enums in server/prisma/schema.prisma.
+// ---------------------------------------------------------------------------
+
+export enum TicketStatus {
+  Open = 'open',
+  Resolved = 'resolved',
+  Closed = 'closed',
+}
+
+export const ticketStatusLabels: Record<TicketStatus, string> = {
+  [TicketStatus.Open]: 'Open',
+  [TicketStatus.Resolved]: 'Resolved',
+  [TicketStatus.Closed]: 'Closed',
+}
+
+export enum TicketCategory {
+  GeneralQuestion = 'general_question',
+  TechnicalQuestion = 'technical_question',
+  RefundRequest = 'refund_request',
+}
+
+export const ticketCategoryLabels: Record<TicketCategory, string> = {
+  [TicketCategory.GeneralQuestion]: 'General Question',
+  [TicketCategory.TechnicalQuestion]: 'Technical Question',
+  [TicketCategory.RefundRequest]: 'Refund Request',
+}
+
+const ticketStatusSchema = z.enum(TicketStatus)
+
+const ticketCategorySchema = z.enum(TicketCategory)
+
+/** `category` filter value for tickets without a category. */
+export const UNCATEGORIZED = 'none'
+
+/** `assignee` filter values besides a user id. */
+export enum AssigneeFilter {
+  Me = 'me',
+  Unassigned = 'unassigned',
+}
+
+export const TICKET_SORT_FIELDS = [
+  'id',
+  'subject',
+  'status',
+  'category',
+  'createdAt',
+  'updatedAt',
+] as const
+
+export type TicketSortField = (typeof TICKET_SORT_FIELDS)[number]
+
+export const TICKET_PAGE_SIZE_MAX = 100
+
+/** An empty string (e.g. `?q=`) counts as not given. */
+const emptyToUndefined = (value: unknown) => (value === '' ? undefined : value)
+
+/**
+ * GET /api/tickets query (all values arrive as strings). The client parses its
+ * URL with it too, so the page and the API agree on defaults.
+ */
+export const ticketListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(TICKET_PAGE_SIZE_MAX)
+    .default(25),
+  status: z.preprocess(emptyToUndefined, ticketStatusSchema.optional()),
+  category: z.preprocess(
+    emptyToUndefined,
+    z.union([ticketCategorySchema, z.literal(UNCATEGORIZED)]).optional(),
+  ),
+  /** `me`, `unassigned` or a user id. */
+  assignee: z.preprocess(emptyToUndefined, z.string().max(100).optional()),
+  /** Searches subject and sender email. */
+  q: z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() : value),
+    z.preprocess(emptyToUndefined, z.string().max(200).optional()),
+  ),
+  sort: z.enum(TICKET_SORT_FIELDS).default('createdAt'),
+  order: z.enum(['asc', 'desc']).default('desc'),
+})
+
+export type TicketListQuery = z.infer<typeof ticketListQuerySchema>
+
+/** A user a ticket is assigned to. */
+export interface TicketAssignee {
+  id: string
+  name: string
+}
+
+/** One row of the ticket list. Dates are ISO 8601. */
+export interface TicketListItem {
+  /** Also the ticket number shown as "#123". */
+  id: number
+  subject: string
+  status: TicketStatus
+  category: TicketCategory | null
+  senderEmail: string
+  senderName: string
+  assignedTo: TicketAssignee | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** GET /api/tickets: one page of tickets and the total that match. */
+export interface TicketsResponse {
+  tickets: TicketListItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** A ticket with the email it came from. */
+export interface TicketDetail extends TicketListItem {
+  /** Plain text. */
+  body: string
+  /** The email's HTML version, if it had one. Untrusted: never render as HTML. */
+  bodyHtml: string | null
+}
+
+/** GET and PATCH /api/tickets/:id. */
+export interface TicketResponse {
+  ticket: TicketDetail
+}
+
+/**
+ * PATCH /api/tickets/:id body. `null` clears the category or unassigns.
+ * Agents may only assign a ticket to themselves (if unassigned) or unassign
+ * their own; the admin may assign anyone.
+ */
+export const updateTicketSchema = z
+  .object({
+    status: ticketStatusSchema.optional(),
+    category: ticketCategorySchema.nullable().optional(),
+    assignedToId: z.string().min(1).max(100).nullable().optional(),
+  })
+  .refine(
+    (changes) =>
+      changes.status !== undefined ||
+      changes.category !== undefined ||
+      changes.assignedToId !== undefined,
+    { message: 'Nothing to change.' },
+  )
+
+export type UpdateTicketRequest = z.infer<typeof updateTicketSchema>
+
+/**
+ * An email received by the support mailbox, which becomes a ticket. Email
+ * ingestion validates what it parsed from the message with this schema.
+ */
+export const inboundEmailSchema = z.object({
+  from: emailSchema,
+  /** The sender's display name, if the email had one. */
+  fromName: z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim() : value),
+    z.preprocess(emptyToUndefined, z.string().optional()),
+  ),
+  subject: z.string().trim().min(1, 'Subject is required.'),
+  /** Plain text. */
+  body: z.string().trim().min(1, 'Body is required.'),
+  /** The HTML version, if the email had one. Untrusted: never render as HTML. */
+  bodyHtml: z.string().optional(),
+})
+
+export type InboundEmail = z.infer<typeof inboundEmailSchema>
+
+/** POST /api/inbound-email (webhook): the ticket the email became. */
+export interface InboundEmailResponse {
+  ticket: { id: number }
 }

@@ -8,7 +8,7 @@ export function TicketPage() {
     <div className="flex flex-col gap-6">
       <Link
         to="/tickets"
-        className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+        className="inline-flex w-fit items-center gap-1 text-sm"
       >
         <ArrowLeftIcon className="size-4" aria-hidden />
         All tickets

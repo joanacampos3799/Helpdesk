@@ -6,12 +6,7 @@ export function NavItem({ to, children }: { to: string; children: string }) {
   return (
     <NavLink
       to={to}
-      className={({ isActive }) =>
-        cn(
-          'text-sm transition-colors hover:text-foreground',
-          isActive ? 'font-medium text-foreground' : 'text-muted-foreground',
-        )
-      }
+      className={({ isActive }) => cn('text-sm', isActive && 'text-foreground')}
     >
       {children}
     </NavLink>

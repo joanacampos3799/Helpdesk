@@ -104,6 +104,14 @@ function messageSection() {
   return screen.getByRole('region', { name: 'Message' })
 }
 
+/** The text of the badges under the title, in order. */
+function badges() {
+  return Array.from(
+    document.querySelectorAll('[data-slot="badge"]'),
+    (badge) => badge.textContent,
+  )
+}
+
 /** The page formats dates in the runner's locale; expect the same. */
 function formatDateTime(iso: string) {
   return new Intl.DateTimeFormat(undefined, {
@@ -113,19 +121,22 @@ function formatDateTime(iso: string) {
 }
 
 describe('TicketPage', () => {
-  test('shows the number, subject, status, sender and created date', () => {
-    renderTicketPage()
+  test('shows the subject, sender and dates', () => {
+    renderTicketPage({
+      data: { ...ticket, updatedAt: '2026-12-21T08:30:00.000Z' },
+    })
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      '#41 Cannot submit my assignment on Moodle',
+      /^Cannot submit my assignment on Moodle$/,
     )
-    expect(
-      screen.getByText('Open', { selector: '[data-slot="badge"]' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Lena Fischer', { exact: false }).closest('p'),
-    ).toHaveTextContent(
-      `From Lena Fischer (lena.fischer@uni.example) · Created ${formatDateTime(ticket.createdAt)}`,
+    expect(screen.getByText(/^From/)).toHaveTextContent(
+      'From Lena Fischer (lena.fischer@uni.example)',
+    )
+    expect(screen.getByText(/^Created/)).toHaveTextContent(
+      `Created ${formatDateTime(ticket.createdAt)}`,
+    )
+    expect(screen.getByText(/^Updated/)).toHaveTextContent(
+      `Updated ${formatDateTime('2026-12-21T08:30:00.000Z')}`,
     )
     expect(screen.getByRole('link', { name: 'All tickets' })).toHaveAttribute(
       'href',
@@ -160,21 +171,24 @@ describe('TicketPage', () => {
     expect(document.querySelector('u, img, script')).toBeNull()
   })
 
-  test('shows the status and category in their selects', () => {
-    renderTicketPage()
-    expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue(
-      TicketStatus.Open,
-    )
-    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveValue(
-      TicketCategory.GeneralQuestion,
-    )
+  test('shows the status and category as badges', () => {
+    renderTicketPage({
+      data: {
+        ...ticket,
+        status: TicketStatus.Resolved,
+        category: TicketCategory.RefundRequest,
+      },
+    })
+    expect(badges()).toEqual(['Resolved', 'Refund Request'])
+    // They are shown only; there are no selects to change them.
+    expect(
+      screen.queryByRole('combobox', { name: /Status|Category/ }),
+    ).not.toBeInTheDocument()
   })
 
   test('an uncategorized ticket shows "Uncategorized"', () => {
     renderTicketPage({ data: { ...ticket, category: null } })
-    const category = screen.getByRole('combobox', { name: 'Category' })
-    expect(category).toHaveValue('')
-    expect(category).toHaveDisplayValue('Uncategorized')
+    expect(badges()).toEqual(['Open', 'Uncategorized'])
   })
 
   describe('as an agent', () => {
@@ -186,7 +200,7 @@ describe('TicketPage', () => {
       ).toBeInTheDocument()
       // Agents can't pick any user.
       expect(
-        screen.queryByRole('combobox', { name: 'Assignee' }),
+        screen.queryByRole('combobox', { name: 'Assigned to' }),
       ).not.toBeInTheDocument()
     })
 
@@ -227,22 +241,22 @@ describe('TicketPage', () => {
   })
 
   describe('as the admin', () => {
-    test('picks the assignee from every user; unassigned is empty', () => {
+    test('picks the assignee from the agents only; unassigned is empty', () => {
       renderTicketPage()
-      const assignee = screen.getByRole('combobox', { name: 'Assignee' })
+      const assignee = screen.getByRole('combobox', { name: 'Assigned to' })
       expect(assignee).toHaveValue('')
       expect(
         within(assignee)
           .getAllByRole('option')
           .map((option) => option.textContent),
-      ).toEqual(['Unassigned', 'Test Admin', 'Bo Agent'])
+      ).toEqual(['Unassigned', 'Bo Agent'])
     })
 
     test('an assigned ticket shows its assignee selected', () => {
       renderTicketPage({
         data: { ...ticket, assignedTo: { id: agent.id, name: agent.name } },
       })
-      expect(screen.getByRole('combobox', { name: 'Assignee' })).toHaveValue(
+      expect(screen.getByRole('combobox', { name: 'Assigned to' })).toHaveValue(
         agent.id,
       )
     })
@@ -251,25 +265,25 @@ describe('TicketPage', () => {
       renderTicketPage({
         data: { ...ticket, assignedTo: { id: 'user-gone', name: 'Gone User' } },
       })
-      const assignee = screen.getByRole('combobox', { name: 'Assignee' })
+      const assignee = screen.getByRole('combobox', { name: 'Assigned to' })
       expect(assignee).toHaveValue('user-gone')
       expect(assignee).toHaveDisplayValue('Gone User')
     })
   })
 
-  test('changing the status sends it to the action', async () => {
+  test('choosing an assignee sends it to the action', async () => {
     const user = userEvent.setup()
     const { action, sent } = recordingAction()
     renderTicketPage({ action })
 
     await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Status' }),
-      TicketStatus.Resolved,
+      screen.getByRole('combobox', { name: 'Assigned to' }),
+      agent.id,
     )
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toEqual({
       method: 'PATCH',
-      fields: { status: TicketStatus.Resolved },
+      fields: { assignedToId: agent.id },
     })
   })
 
@@ -283,8 +297,8 @@ describe('TicketPage', () => {
     })
 
     await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Category' }),
-      TicketCategory.RefundRequest,
+      screen.getByRole('combobox', { name: 'Assigned to' }),
+      agent.id,
     )
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Could not save the ticket')

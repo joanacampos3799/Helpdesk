@@ -127,4 +127,11 @@
   html {
     @apply font-sans;
   }
+  /* Every text link: medium weight, muted colour; foreground colour and
+     underline on hover.
+     Links styled as buttons (Button asChild) keep the button's look. In the
+     base layer, so a utility class on a link still overrides it. */
+  a:not([data-slot='button']) {
+    @apply font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline;
+  }
 }

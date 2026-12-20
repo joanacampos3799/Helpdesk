@@ -1,20 +1,33 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
-import { updateTicketSchema } from '@helpdesk/shared'
+import { Role, updateTicketSchema } from '@helpdesk/shared'
 import type { TicketResponse } from '@helpdesk/shared'
 import { api, throwRouteError } from '@/helpers/api'
 import { invalidResult, sendChange } from '@/helpers/action-result'
 import type { ActionResult } from '@/helpers/action-result'
 import { queryClient } from '@/helpers/query-client'
+import { getSession } from '@/helpers/session'
 import { ticketQuery } from '@/pages/ticket/queries/ticket'
 import { TICKETS_KEY } from '@/pages/tickets/queries/tickets'
+import { usersQuery } from '@/pages/users/queries/users'
 
-/** Loader of /tickets/:ticketId. A missing ticket shows the error page. */
+/**
+ * Loader of /tickets/:ticketId: the ticket and, for the admin, the users the
+ * assignee select offers. A missing ticket shows the error page.
+ */
 export async function ticketLoader({ request, params }: LoaderFunctionArgs) {
   try {
-    await queryClient.query({
-      ...ticketQuery(params.ticketId ?? ''),
-      staleTime: 'static',
-    })
+    await Promise.all([
+      queryClient.query({
+        ...ticketQuery(params.ticketId ?? ''),
+        staleTime: 'static',
+      }),
+      // Only the admin may list users (agents only take or give back).
+      getSession(request).then(async (session) => {
+        if (session?.user.role === Role.Admin) {
+          await queryClient.query({ ...usersQuery, staleTime: 'static' })
+        }
+      }),
+    ])
   } catch (error) {
     throwRouteError(error, request)
   }

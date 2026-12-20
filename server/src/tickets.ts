@@ -161,7 +161,7 @@ export type UpdateTicketResult =
         | 'not-found'
         /** The user may not make this assignment. */
         | 'forbidden'
-        /** The assignee doesn't exist or was deleted. */
+        /** The assignee doesn't exist, was deleted or isn't an agent. */
         | 'invalid-assignee'
         /** Someone else changed the assignment since it was read. */
         | 'conflict'
@@ -169,8 +169,8 @@ export type UpdateTicketResult =
 
 /**
  * Whether `user` may change a ticket's assignee from `from` to `to`. The admin
- * may assign anyone; an agent may only take an unassigned ticket or give
- * back their own.
+ * may assign any agent; an agent may only take an unassigned ticket or give
+ * back their own. (`updateTicket` checks that `to` is an agent.)
  */
 export function canAssign(
   user: CurrentUser,
@@ -209,9 +209,10 @@ export async function updateTicket(
     if (to !== null) {
       const assignee = await db.user.findUnique({
         where: { id: to },
-        select: { deletedAt: true },
+        select: { deletedAt: true, role: true },
       })
-      if (!assignee || assignee.deletedAt) {
+      // Only agents handle tickets: not the admin, not a deleted user.
+      if (!assignee || assignee.deletedAt || assignee.role === Role.Admin) {
         return { ok: false, reason: 'invalid-assignee' }
       }
     }

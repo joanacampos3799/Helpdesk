@@ -520,13 +520,13 @@ describe('PATCH /api/tickets/:id', () => {
     expect(res.status).toBe(200)
   })
 
-  test('the admin can assign anyone, reassign and unassign', async () => {
+  test('the admin can assign any agent, reassign and unassign', async () => {
     const admin = await signedIn('admin@example.com', Role.Admin)
     const a = await signedIn('a@example.com')
     const b = await signedIn('b@example.com')
     const { id } = await ticket()
 
-    for (const assignedToId of [a.id, b.id, admin.id, null]) {
+    for (const assignedToId of [a.id, b.id, null]) {
       const res = await patch(`/api/tickets/${id}`, admin.cookie, {
         assignedToId,
       })
@@ -536,13 +536,13 @@ describe('PATCH /api/tickets/:id', () => {
     }
   })
 
-  test('a deleted or unknown user cannot be assigned', async () => {
+  test('the admin, a deleted or an unknown user cannot be assigned', async () => {
     const admin = await signedIn('admin@example.com', Role.Admin)
     const gone = await signedIn('gone@example.com')
     await deleteUser(auth, gone.id)
     const { id } = await ticket()
 
-    for (const assignedToId of [gone.id, 'no-such-user']) {
+    for (const assignedToId of [admin.id, gone.id, 'no-such-user']) {
       const res = await patch(`/api/tickets/${id}`, admin.cookie, {
         assignedToId,
       })

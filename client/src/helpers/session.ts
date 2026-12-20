@@ -23,6 +23,28 @@ export function safeRedirectPath(
   return value
 }
 
+const sessions = new WeakMap<Request, Promise<Session | null>>()
+
+/**
+ * The session for a loader's `request`: one call to the API per navigation,
+ * shared by `sessionLoader` and any child loader that needs the user (they
+ * run in parallel, so a child can't read `sessionLoader`'s result). Throws if
+ * the session can't be checked; `null` when signed out.
+ */
+export function getSession(request: Request): Promise<Session | null> {
+  let session = sessions.get(request)
+  if (!session) {
+    session = authClient.getSession().then(({ data, error }) => {
+      if (error) {
+        throw new Error(error.message ?? 'Could not check your session.')
+      }
+      return data
+    })
+    sessions.set(request, session)
+  }
+  return session
+}
+
 /**
  * Loader of the protected layout route: every page under it needs a session.
  * Without one, the user goes to /login, which brings them back afterwards.
@@ -32,8 +54,7 @@ export function safeRedirectPath(
 export async function sessionLoader({
   request,
 }: LoaderFunctionArgs): Promise<Session> {
-  const { data, error } = await authClient.getSession()
-  if (error) throw new Error(error.message ?? 'Could not check your session.')
+  const data = await getSession(request)
   if (!data) {
     const url = new URL(request.url)
     const target = url.pathname + url.search

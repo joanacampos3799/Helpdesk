@@ -37,12 +37,7 @@ const columns = columnHelper.columns([
   columnHelper.accessor('subject', {
     header: 'Subject',
     cell: (info) => (
-      <Link
-        to={`/tickets/${info.row.original.id}`}
-        className="font-medium hover:underline"
-      >
-        {info.getValue()}
-      </Link>
+      <Link to={`/tickets/${info.row.original.id}`}>{info.getValue()}</Link>
     ),
   }),
   columnHelper.accessor('senderEmail', {

@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import {
+  Role,
+  TICKET_PAGE_SIZE_DEFAULT,
+  TICKET_PAGE_SIZES,
+  TicketCategory,
+  TicketStatus,
+} from '@helpdesk/shared'
 import type {
   TicketListItem,
   TicketsResponse,
@@ -65,7 +71,11 @@ const staff: UserListItem[] = [
 /** One page of results, as GET /api/tickets returns it. */
 function page(
   tickets: TicketListItem[],
-  { total = tickets.length, page = 1, pageSize = 25 } = {},
+  {
+    total = tickets.length,
+    page = 1,
+    pageSize = TICKET_PAGE_SIZE_DEFAULT,
+  } = {},
 ): TicketsResponse {
   return { tickets, total, page, pageSize }
 }
@@ -250,8 +260,8 @@ describe('TicketsPage', () => {
     const user = userEvent.setup()
     const { router } = renderTicketsPage({
       pages: {
-        '': page([resolved], { total: 60 }),
-        'page=2': page([uncategorized], { total: 60, page: 2 }),
+        '': page([resolved], { total: 25 }),
+        'page=2': page([uncategorized], { total: 25, page: 2 }),
       },
     })
 
@@ -270,11 +280,124 @@ describe('TicketsPage', () => {
     expect(bodyRows()[0]).toHaveTextContent('Exam timetable clash')
   })
 
-  test('hides the pagination when everything fits on one page', () => {
-    renderTicketsPage({ pages: { '': page([resolved, uncategorized]) } })
+  test.each([0, 2, 10])(
+    'hides the pagination with %i tickets (they fit on one page of 10)',
+    (total) => {
+      renderTicketsPage({ pages: { '': page([], { total }) } })
+      expect(
+        screen.queryByRole('navigation', { name: 'Pagination' }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
+  test('shows the pagination from 11 tickets', () => {
+    renderTicketsPage({ pages: { '': page([resolved], { total: 11 }) } })
+    const pagination = within(
+      screen.getByRole('navigation', { name: 'Pagination' }),
+    )
+    expect(pagination.getByText('Page 1 of 2')).toBeInTheDocument()
+  })
+
+  test('with a larger page size, shows it even when everything fits', () => {
+    renderTicketsPage({
+      url: '/tickets?pageSize=25',
+      pages: { 'pageSize=25': page([resolved], { total: 11, pageSize: 25 }) },
+    })
+    const pagination = within(
+      screen.getByRole('navigation', { name: 'Pagination' }),
+    )
+    // So the size can be set back to 10.
+    expect(pagination.getByText('Page 1 of 1')).toBeInTheDocument()
     expect(
-      screen.queryByRole('navigation', { name: 'Pagination' }),
-    ).not.toBeInTheDocument()
+      pagination.getByRole('button', { name: 'Previous page' }),
+    ).toBeDisabled()
+    expect(pagination.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  })
+
+  test('on a page past the end of a short list, still offers a way back', async () => {
+    const user = userEvent.setup()
+    const { router } = renderTicketsPage({
+      url: '/tickets?page=3',
+      pages: {
+        'page=3': page([], { total: 4, page: 3 }),
+        '': page([resolved]),
+      },
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Previous page' }))
+    expect(searchParams(router).has('page')).toBe(false)
+  })
+
+  describe('rows per page', () => {
+    test(`shows ${TICKET_PAGE_SIZE_DEFAULT} by default, with the other sizes to pick from`, () => {
+      renderTicketsPage({ pages: { '': page([resolved], { total: 30 }) } })
+      const select = screen.getByRole('combobox', { name: 'Rows per page' })
+      expect(select).toHaveValue(String(TICKET_PAGE_SIZE_DEFAULT))
+      expect(
+        within(select)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(TICKET_PAGE_SIZES.map(String))
+    })
+
+    test('a new size goes into the URL and back to the first page', async () => {
+      const user = userEvent.setup()
+      const { router } = renderTicketsPage({
+        url: '/tickets?page=2&status=open',
+        pages: {
+          'page=2&status=open': page([resolved], { total: 15, page: 2 }),
+          'status=open&pageSize=25': page([resolved, uncategorized], {
+            total: 15,
+            pageSize: 25,
+          }),
+        },
+      })
+
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Rows per page' }),
+        '25',
+      )
+
+      const params = searchParams(router)
+      expect(params.get('pageSize')).toBe('25')
+      expect(params.has('page')).toBe(false)
+      expect(params.get('status')).toBe('open')
+      expect(screen.getByText('Page 1 of 1')).toBeInTheDocument()
+    })
+
+    test('going back to the default leaves the size out of the URL', async () => {
+      const user = userEvent.setup()
+      const { router } = renderTicketsPage({
+        url: '/tickets?pageSize=50',
+        pages: {
+          'pageSize=50': page([resolved], { total: 30, pageSize: 50 }),
+          '': page([resolved], { total: 30 }),
+        },
+      })
+
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Rows per page' }),
+        String(TICKET_PAGE_SIZE_DEFAULT),
+      )
+
+      expect(searchParams(router).has('pageSize')).toBe(false)
+    })
+
+    test('a size from an edited link is shown and selectable', () => {
+      renderTicketsPage({
+        url: '/tickets?pageSize=30',
+        pages: {
+          'pageSize=30': page([resolved], { total: 40, pageSize: 30 }),
+        },
+      })
+      const select = screen.getByRole('combobox', { name: 'Rows per page' })
+      expect(select).toHaveValue('30')
+      expect(
+        within(select)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['10', '25', '30', '50', '100'])
+    })
   })
 
   test('the admin can filter by any user', () => {

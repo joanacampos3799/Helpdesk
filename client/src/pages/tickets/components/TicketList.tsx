@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { useNavigation } from 'react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
-import { Role } from '@helpdesk/shared'
+import { Role, TICKET_PAGE_SIZE_DEFAULT } from '@helpdesk/shared'
 import { cn } from '@/helpers/utils'
 import { useCurrentUser } from '@/hooks/useCurrentUser'
 import { TicketFilters } from '@/pages/tickets/components/TicketFilters'
@@ -57,6 +57,13 @@ export function TicketList() {
           total={data.total}
           onPageChange={(page) =>
             update({ page: page > 1 ? page : undefined }, { resetPage: false })
+          }
+          // Back to the first page; the default size is left out of the URL.
+          onPageSizeChange={(pageSize) =>
+            update({
+              pageSize:
+                pageSize === TICKET_PAGE_SIZE_DEFAULT ? undefined : pageSize,
+            })
           }
         />
       </div>

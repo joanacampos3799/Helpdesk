@@ -160,6 +160,12 @@ export type TicketSortField = (typeof TICKET_SORT_FIELDS)[number]
 
 export const TICKET_PAGE_SIZE_MAX = 100
 
+/** Tickets per page when none is given. */
+export const TICKET_PAGE_SIZE_DEFAULT = 10
+
+/** The page sizes the ticket list offers (the API accepts any up to the max). */
+export const TICKET_PAGE_SIZES = [10, 25, 50, TICKET_PAGE_SIZE_MAX] as const
+
 /** An empty string (e.g. `?q=`) counts as not given. */
 const emptyToUndefined = (value: unknown) => (value === '' ? undefined : value)
 
@@ -174,7 +180,7 @@ export const ticketListQuerySchema = z.object({
     .int()
     .min(1)
     .max(TICKET_PAGE_SIZE_MAX)
-    .default(25),
+    .default(TICKET_PAGE_SIZE_DEFAULT),
   status: z.preprocess(emptyToUndefined, ticketStatusSchema.optional()),
   category: z.preprocess(
     emptyToUndefined,

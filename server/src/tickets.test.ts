@@ -11,7 +11,12 @@ import {
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
-import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import {
+  Role,
+  TICKET_PAGE_SIZE_DEFAULT,
+  TicketCategory,
+  TicketStatus,
+} from '@helpdesk/shared'
 import type {
   ApiError,
   TicketResponse,
@@ -172,6 +177,19 @@ describe('GET /api/tickets', () => {
     expect(page3.tickets[0]!.id).toBeGreaterThan(page1.tickets[1]!.id)
     const beyond = await list('?pageSize=2&page=4', cookie)
     expect(beyond).toMatchObject({ total: 5, tickets: [] })
+  })
+
+  test(`sends ${TICKET_PAGE_SIZE_DEFAULT} tickets per page by default`, async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (let i = 0; i < TICKET_PAGE_SIZE_DEFAULT + 2; i++) await ticket()
+
+    const body = await list('', cookie)
+    expect(body).toMatchObject({
+      total: TICKET_PAGE_SIZE_DEFAULT + 2,
+      page: 1,
+      pageSize: TICKET_PAGE_SIZE_DEFAULT,
+    })
+    expect(body.tickets).toHaveLength(TICKET_PAGE_SIZE_DEFAULT)
   })
 
   test('filters by status', async () => {

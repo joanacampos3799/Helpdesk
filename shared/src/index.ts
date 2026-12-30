@@ -332,6 +332,8 @@ export interface PolishContext {
   senderName: string
   /** The student's message (plain text). */
   message: string
+  /** The signed-in agent's name, used to sign the polished reply. */
+  agentName: string
 }
 
 /** Longest sender display name of an inbound email, in characters. */

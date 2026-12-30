@@ -61,12 +61,12 @@ function sendButton() {
 }
 
 describe('ReplyForm', () => {
-  test('starts with an empty, labelled reply box and a "Send reply" button', () => {
+  test('starts with an empty, labelled reply box and a disabled "Send reply" button', () => {
     renderReplyForm()
     expect(replyBox()).toHaveValue('')
     expect(replyBox()).not.toHaveAttribute('aria-invalid', 'true')
     expect(sendButton()).toHaveTextContent('Send reply')
-    expect(sendButton()).toBeEnabled()
+    expect(sendButton()).toBeDisabled()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -119,28 +119,32 @@ describe('ReplyForm', () => {
     // wait for that last.
     await waitFor(() => expect(replyBox()).toHaveValue(''))
     expect(sendButton()).toHaveTextContent('Send reply')
-    expect(sendButton()).toBeEnabled()
+    // Disabled again: the box is empty.
+    expect(sendButton()).toBeDisabled()
   })
 
-  test('refuses an empty reply without sending it', async () => {
+  test('enables "Send reply" once there is text, and disables it again when the box is emptied', async () => {
     const user = userEvent.setup()
-    const action = renderReplyForm()
+    renderReplyForm()
 
-    await user.click(sendButton())
+    await user.type(replyBox(), 'Hi')
+    expect(sendButton()).toBeEnabled()
 
-    expect(await screen.findByText('Write a reply.')).toBeInTheDocument()
-    expect(replyBox()).toHaveAttribute('aria-invalid', 'true')
-    expect(action).not.toHaveBeenCalled()
+    await user.clear(replyBox())
+    expect(sendButton()).toBeDisabled()
+    expect(screen.queryByText('Write a reply.')).not.toBeInTheDocument()
   })
 
-  test('refuses a reply of only whitespace without sending it', async () => {
+  test('keeps "Send reply" disabled for a reply of only whitespace, without a message', async () => {
     const user = userEvent.setup()
     const action = renderReplyForm()
 
     await user.type(replyBox(), '   {Enter}  ')
-    await user.click(sendButton())
+    expect(sendButton()).toBeDisabled()
 
-    expect(await screen.findByText('Write a reply.')).toBeInTheDocument()
+    await user.click(sendButton())
+    expect(screen.queryByText('Write a reply.')).not.toBeInTheDocument()
+    expect(replyBox()).not.toHaveAttribute('aria-invalid', 'true')
     expect(action).not.toHaveBeenCalled()
   })
 
@@ -175,14 +179,18 @@ describe('ReplyForm', () => {
 
   test('clears the validation message once the reply is valid', async () => {
     const user = userEvent.setup()
+    const tooLong = `Reply must be at most ${REPLY_MAX_LENGTH} characters.`
     renderReplyForm()
 
+    await user.click(replyBox())
+    await user.paste('x'.repeat(REPLY_MAX_LENGTH + 1))
     await user.click(sendButton())
-    expect(await screen.findByText('Write a reply.')).toBeInTheDocument()
+    expect(await screen.findByText(tooLong)).toBeInTheDocument()
 
+    await user.clear(replyBox())
     await user.type(replyBox(), 'Hello')
     await waitFor(() =>
-      expect(screen.queryByText('Write a reply.')).not.toBeInTheDocument(),
+      expect(screen.queryByText(tooLong)).not.toBeInTheDocument(),
     )
     expect(replyBox()).not.toHaveAttribute('aria-invalid', 'true')
   })
@@ -226,7 +234,6 @@ describe('ReplyForm', () => {
       buttons.indexOf(sendButton()),
     )
     expect(polishButton()).toHaveTextContent('Polish')
-    expect(polishButton()).toBeEnabled()
   })
 
   test('"Polish" posts the trimmed draft with intent=polish and puts the polished text in the box', async () => {
@@ -275,14 +282,21 @@ describe('ReplyForm', () => {
     })
   })
 
-  test('refuses to polish an empty draft without calling the action', async () => {
+  test('"Polish" is disabled, without a message, while the box is empty or only whitespace', async () => {
     const user = userEvent.setup()
     const action = renderReplyForm()
+    expect(polishButton()).toBeDisabled()
 
+    await user.type(replyBox(), '   {Enter}  ')
+    expect(polishButton()).toBeDisabled()
     await user.click(polishButton())
-
-    expect(await screen.findByText('Write a reply.')).toBeInTheDocument()
+    expect(screen.queryByText('Write a reply.')).not.toBeInTheDocument()
     expect(action).not.toHaveBeenCalled()
+
+    await user.type(replyBox(), 'Hi')
+    expect(polishButton()).toBeEnabled()
+    await user.clear(replyBox())
+    expect(polishButton()).toBeDisabled()
   })
 
   test('shows "Polishing…", disables both buttons and locks the box while polishing', async () => {
@@ -325,5 +339,68 @@ describe('ReplyForm', () => {
     expect(alert).toHaveTextContent('Could not polish the reply')
     expect(alert).toHaveTextContent('Polishing is not available right now.')
     expect(replyBox()).toHaveValue('my draft')
+  })
+
+  test('a successful polish after a failed one hides the error', async () => {
+    const user = userEvent.setup()
+    const results: PolishActionData[] = [
+      { ok: false, error: 'Could not polish the reply. Try again.' },
+      { ok: true, body: 'Better draft.' },
+    ]
+    renderReplyForm(async () => results.shift()!)
+
+    await user.type(replyBox(), 'draft')
+    await user.click(polishButton())
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await user.click(polishButton())
+    await waitFor(() => expect(replyBox()).toHaveValue('Better draft.'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  test('the polished text can be edited before it is sent', async () => {
+    const user = userEvent.setup()
+    const results: (TicketActionData | PolishActionData)[] = [
+      { ok: true, body: 'Polished text.' },
+      { ok: true },
+    ]
+    const { action, sent } = recordingAction()
+    renderReplyForm(async (args) => {
+      await action(args)
+      return results.shift()!
+    })
+
+    await user.type(replyBox(), 'draft')
+    await user.click(polishButton())
+    await waitFor(() => expect(replyBox()).toHaveValue('Polished text.'))
+    await user.type(replyBox(), ' Thanks!')
+    await user.click(sendButton())
+
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]?.fields).toEqual({ body: 'Polished text. Thanks!' })
+  })
+
+  test('polishing again sends the current text and shows the newest result', async () => {
+    const user = userEvent.setup()
+    const results: PolishActionData[] = [
+      { ok: true, body: 'First polish.' },
+      { ok: true, body: 'Second polish.' },
+    ]
+    const { action, sent } = recordingAction()
+    renderReplyForm(async (args) => {
+      await action(args)
+      return results.shift()!
+    })
+
+    await user.type(replyBox(), 'draft')
+    await user.click(polishButton())
+    await waitFor(() => expect(replyBox()).toHaveValue('First polish.'))
+    await user.click(polishButton())
+
+    await waitFor(() => expect(replyBox()).toHaveValue('Second polish.'))
+    expect(sent.map(({ fields }) => fields.body)).toEqual([
+      'draft',
+      'First polish.',
+    ])
   })
 })

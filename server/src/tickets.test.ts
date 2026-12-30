@@ -863,8 +863,12 @@ describe('POST /api/tickets/:id/replies/polish', () => {
     })
   }
 
-  test("answers the polished draft, given the trimmed draft and the ticket's context, and saves nothing", async () => {
-    const { cookie } = await signedIn('agent@example.com')
+  test("answers the polished draft, given the trimmed draft, the ticket's context and the agent's name, and saves nothing", async () => {
+    const { cookie } = await signedIn(
+      'agent@example.com',
+      Role.Agent,
+      'Bo Agent',
+    )
     const { id, updatedAt } = await ticket({
       subject: 'Cannot log in',
       senderName: 'Lena Park',
@@ -883,6 +887,7 @@ describe('POST /api/tickets/:id/replies/polish', () => {
           subject: 'Cannot log in',
           senderName: 'Lena Park',
           message: 'My password does not work.',
+          agentName: 'Bo Agent',
         },
       },
     ])
@@ -898,6 +903,37 @@ describe('POST /api/tickets/:id/replies/polish', () => {
     for (const { cookie } of [bo, ada]) {
       expect((await polish(id, cookie, { body: 'Hello' })).status).toBe(200)
     }
+  })
+
+  test('signs with the name of whoever polishes: the admin too', async () => {
+    const { cookie } = await signedIn(
+      'ada@example.com',
+      Role.Admin,
+      'Ada Admin',
+    )
+    const { id } = await ticket()
+
+    await polish(id, cookie, { body: 'Hello' })
+    expect(polishCalls.map((call) => call.context.agentName)).toEqual([
+      'Ada Admin',
+    ])
+  })
+
+  test('may polish on a closed ticket', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket({ status: TicketStatus.Closed })
+    expect((await polish(id, cookie, { body: 'Hello' })).status).toBe(200)
+  })
+
+  test("trims the AI's answer", async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    polisher = async () => '\n  Hi there.  \n'
+
+    const res = await polish(id, cookie, { body: 'Hello' })
+    expect((await res.json()) as PolishReplyResponse).toEqual({
+      body: 'Hi there.',
+    })
   })
 
   test('answers 400 for an invalid draft without calling the AI', async () => {

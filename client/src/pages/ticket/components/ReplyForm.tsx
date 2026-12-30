@@ -1,7 +1,7 @@
 import { useEffect, useId } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { SparklesIcon } from 'lucide-react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useFetcher } from 'react-router'
 import { createReplySchema } from '@helpdesk/shared'
 import type { CreateReplyRequest } from '@helpdesk/shared'
@@ -17,7 +17,8 @@ import { Textarea } from '@/ui/textarea'
  * The box for a new reply on the ticket page. A valid reply is posted to the
  * page's action (`ticketAction`, POST), which saves it and refetches the
  * ticket, so it appears in the thread; the box is then emptied. A refused
- * reply keeps its text and shows the reason.
+ * reply keeps its text and shows the reason. "Send reply" and "Polish" are
+ * disabled while the box is empty or only whitespace.
  *
  * "Polish" sends the draft to the same action with `intent=polish`; the AI's
  * improved version replaces the text in the box, for the agent to review and
@@ -39,6 +40,10 @@ export function ReplyForm() {
     defaultValues: { body: '' },
   })
   const { reset, setValue } = form
+  // "Send reply" and "Polish" stay disabled until there is something to
+  // send, rather than showing "Write a reply." for an empty box.
+  const body = useWatch({ control: form.control, name: 'body' })
+  const empty = body.trim() === ''
 
   // Empty the box once the action has saved the reply. (Not in onSubmit:
   // the reply might still be refused.)
@@ -96,13 +101,13 @@ export function ReplyForm() {
           <Button
             type="button"
             variant="outline"
-            disabled={busy}
+            disabled={busy || empty}
             onClick={form.handleSubmit(onPolish)}
           >
             {polishing ? <Spinner /> : <SparklesIcon />}
             {polishing ? 'Polishing…' : 'Polish'}
           </Button>
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || empty}>
             {sending && <Spinner />}
             {sending ? 'Sending…' : 'Send reply'}
           </Button>

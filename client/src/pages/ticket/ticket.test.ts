@@ -247,6 +247,59 @@ describe('ticketAction (polish)', () => {
       )
     }
   })
+
+  test("returns the API's message for a missing ticket", async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Not Found', '404', undefined, undefined, {
+        status: 404,
+        data: { error: 'Ticket not found.' },
+      } as AxiosResponse),
+    )
+
+    expect(await runReplyAction({ intent: 'polish', body: 'Hello' })).toEqual({
+      ok: false,
+      error: 'Ticket not found.',
+    })
+  })
+
+  test('sends a signed-out user to the login page, back to the ticket after', async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Unauthorized', '401', undefined, undefined, {
+        status: 401,
+        data: { error: 'Not authenticated' },
+      } as AxiosResponse),
+    )
+
+    const thrown = await runReplyAction({ intent: 'polish', body: 'Hello' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+    expect(thrown).toBeInstanceOf(Response)
+    expect((thrown as Response).headers.get('Location')).toBe(
+      `/login?redirectTo=${encodeURIComponent(`/tickets/${ticket.id}`)}`,
+    )
+  })
+
+  test('other failures go to the error page', async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Server Error', '500', undefined, undefined, {
+        status: 500,
+        data: { error: 'Internal server error' },
+      } as AxiosResponse),
+    )
+
+    await expect(
+      runReplyAction({ intent: 'polish', body: 'Hello' }),
+    ).rejects.toThrow('Internal server error')
+  })
+
+  test('a POST without intent=polish is a reply, not a polish', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+
+    await runReplyAction({ intent: 'something-else', body: 'Hello' })
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      `/tickets/${ticket.id}/replies`,
+    ])
+  })
 })
 
 test('ticketAction refuses other methods with 405', async () => {

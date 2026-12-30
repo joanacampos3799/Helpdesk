@@ -52,6 +52,7 @@ export function createRepliesRouter(
         subject: ticket.subject,
         senderName: ticket.senderName,
         message: ticket.body,
+        agentName: res.locals.user.name,
       })
     } catch (err) {
       console.error('Polishing a reply failed', err)

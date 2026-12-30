@@ -102,7 +102,7 @@ export function createApp({
 
   // Admin-only user management (GET, POST /api/users; PATCH, DELETE
   // /api/users/:id).
-  app.use('/api/users', createUsersRouter(auth, requireAuth))
+  app.use('/api/users', createUsersRouter(auth, db, requireAuth))
 
   // Tickets and their replies, for every signed-in user. Replies first: the
   // tickets router checks the session on every /api/tickets path, so a reply

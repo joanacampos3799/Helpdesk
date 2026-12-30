@@ -614,7 +614,7 @@ describe('PATCH /api/tickets/:id', () => {
   test('the admin, a deleted or an unknown user cannot be assigned', async () => {
     const admin = await signedIn('admin@example.com', Role.Admin)
     const gone = await signedIn('gone@example.com')
-    await deleteUser(auth, gone.id)
+    await deleteUser(auth, testDb, gone.id)
     const { id } = await ticket()
 
     for (const assignedToId of [admin.id, gone.id, 'no-such-user']) {
@@ -653,6 +653,65 @@ describe('PATCH /api/tickets/:id', () => {
       })
       expect(res.status).toBe(404)
     }
+  })
+})
+
+describe('deleting a user', () => {
+  /** Who a ticket is assigned to now. */
+  async function assignee(id: number) {
+    return (await testDb.ticket.findUniqueOrThrow({ where: { id } }))
+      .assignedToId
+  }
+
+  test("unassigns the deleted user's tickets that aren't closed", async () => {
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    const gone = await signedIn('gone@example.com')
+    const other = await signedIn('other@example.com')
+    const open = await ticket({ assignedToId: gone.id })
+    const resolved = await ticket({
+      assignedToId: gone.id,
+      status: TicketStatus.Resolved,
+    })
+    const closed = await ticket({
+      assignedToId: gone.id,
+      status: TicketStatus.Closed,
+    })
+    const theirs = await ticket({ assignedToId: other.id })
+
+    const res = await fetch(`${baseUrl}/api/users/${gone.id}`, {
+      method: 'DELETE',
+      headers: { cookie: admin.cookie },
+    })
+    expect(res.status).toBe(204)
+
+    expect(await assignee(open.id)).toBeNull()
+    expect(await assignee(resolved.id)).toBeNull()
+    expect(await assignee(closed.id)).toBe(gone.id)
+    expect(await assignee(theirs.id)).toBe(other.id)
+  })
+
+  test('deleting again unassigns tickets an earlier delete missed', async () => {
+    const gone = await signedIn('gone@example.com')
+    await deleteUser(auth, testDb, gone.id)
+    // As if the first delete had stopped before unassigning.
+    const { id } = await ticket({ assignedToId: gone.id })
+
+    expect(await deleteUser(auth, testDb, gone.id)).toEqual({
+      ok: false,
+      reason: 'not-found',
+    })
+    expect(await assignee(id)).toBeNull()
+  })
+
+  test("a refused delete (the admin) leaves the user's tickets assigned", async () => {
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    const { id } = await ticket({ assignedToId: admin.id })
+
+    expect(await deleteUser(auth, testDb, admin.id)).toEqual({
+      ok: false,
+      reason: 'admin',
+    })
+    expect(await assignee(id)).toBe(admin.id)
   })
 })
 

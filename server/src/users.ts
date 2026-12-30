@@ -1,10 +1,11 @@
-import { Role } from '@helpdesk/shared'
+import { Role, TicketStatus } from '@helpdesk/shared'
 import type {
   CreateUserRequest,
   UpdateUserRequest,
   UserListItem,
 } from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
+import type { Db } from './prisma.ts'
 
 export interface NewCredentialUser {
   email: string
@@ -150,11 +151,15 @@ export type DeleteUserResult =
  *   lower case, like every email; still unique in practice) that can't receive mail,
  *   so the address can be given to a new user; the original is kept in
  *   `deletedEmail`;
- * - all of the user's sessions end at once.
+ * - all of the user's sessions end at once;
+ * - every ticket assigned to them that isn't closed is unassigned, so it goes
+ *   back to the unassigned queue (closed tickets keep their assignee, as a
+ *   record of who handled them).
  * The admin can't be deleted. Never delete user rows directly.
  */
 export async function deleteUser(
   auth: Auth,
+  db: Db,
   id: string,
 ): Promise<DeleteUserResult> {
   const ctx = await auth.$context
@@ -162,9 +167,10 @@ export async function deleteUser(
   if (!user) return { ok: false, reason: 'not-found' }
   if (isDeleted(user)) {
     // Already deleted, but an earlier delete may have failed after marking
-    // the user and before ending their sessions: end them again so a retry
-    // repairs it.
+    // the user and before ending their sessions or unassigning their tickets:
+    // do both again so a retry repairs it.
     await ctx.internalAdapter.deleteUserSessions(id)
+    await unassignOpenTickets(db, id)
     return { ok: false, reason: 'not-found' }
   }
   if ((user as { role?: string }).role === Role.Admin) {
@@ -177,7 +183,18 @@ export async function deleteUser(
     email: `deleted+${id}@deleted.invalid`,
   })
   await ctx.internalAdapter.deleteUserSessions(id)
+  // After marking the user deleted: from then on updateTicket() refuses to
+  // assign them, so no new assignment can slip in behind this.
+  await unassignOpenTickets(db, id)
   return { ok: true }
+}
+
+/** Unassigns every ticket of this user that isn't closed. */
+async function unassignOpenTickets(db: Db, userId: string) {
+  await db.ticket.updateMany({
+    where: { assignedToId: userId, status: { not: TicketStatus.Closed } },
+    data: { assignedToId: null },
+  })
 }
 
 function isDeleted(user: object) {

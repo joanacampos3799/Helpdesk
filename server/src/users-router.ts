@@ -8,6 +8,7 @@ import type {
   UsersResponse,
 } from '@helpdesk/shared'
 import type { Auth } from './auth.ts'
+import type { Db } from './prisma.ts'
 import { requireRole } from './require-auth.ts'
 import { createAgent, deleteUser, listUsers, updateUser } from './users.ts'
 import { validate } from './validation.ts'
@@ -19,7 +20,11 @@ const EMAIL_TAKEN = 'A user with this email already exists.'
  * `createApp()`. Every route here is admin only: the checks run once, for the
  * whole router, before any handler.
  */
-export function createUsersRouter(auth: Auth, requireAuth: RequestHandler) {
+export function createUsersRouter(
+  auth: Auth,
+  db: Db,
+  requireAuth: RequestHandler,
+) {
   const router = Router()
   router.use(requireAuth, requireRole(Role.Admin))
 
@@ -69,10 +74,11 @@ export function createUsersRouter(auth: Auth, requireAuth: RequestHandler) {
     res.json(body)
   })
 
-  // DELETE /api/users/:id: soft-delete a user (see deleteUser()). The admin
-  // can't be deleted; that is a 400 so the client shows the message.
+  // DELETE /api/users/:id: soft-delete a user and unassign their tickets that
+  // aren't closed (see deleteUser()). The admin can't be deleted; that is a
+  // 400 so the client shows the message.
   router.delete('/:id', async (req, res) => {
-    const result = await deleteUser(auth, req.params.id)
+    const result = await deleteUser(auth, db, req.params.id)
     if (!result.ok) {
       const notFound = result.reason === 'not-found'
       const body: ApiError = {

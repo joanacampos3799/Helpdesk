@@ -5,6 +5,7 @@ import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
 import type { ReplyPolisher, TicketSummarizer } from './ai.ts'
+import type { QueueTicketClassification } from './classification.ts'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
@@ -44,6 +45,12 @@ export interface AppDependencies {
    * answers 503.
    */
   summarizeTicket?: TicketSummarizer
+  /**
+   * Queues a new ticket from the inbound email webhook for AI classification
+   * in the background. Unset (no OPENAI_API_KEY): new tickets keep the
+   * default category.
+   */
+  queueClassification?: QueueTicketClassification
 }
 
 export function createApp({
@@ -54,6 +61,7 @@ export function createApp({
   webhookSecret,
   polishReply,
   summarizeTicket,
+  queueClassification,
 }: AppDependencies) {
   const app = express()
   app.set('trust proxy', trustProxy)
@@ -77,7 +85,11 @@ export function createApp({
   // secret before reading the body, and parses with a larger size limit.
   app.use(
     '/api/inbound-email',
-    createInboundEmailRouter(db, createRequireWebhookSecret(webhookSecret)),
+    createInboundEmailRouter(
+      db,
+      createRequireWebhookSecret(webhookSecret),
+      queueClassification,
+    ),
   )
 
   app.use(express.json())

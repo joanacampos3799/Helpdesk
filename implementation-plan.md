@@ -74,7 +74,7 @@ Goal: real emails become tickets.
 > **Blocked on:** which mailbox the support email comes from (Microsoft 365, Gmail, other). Decide this before starting the phase.
 
 - [ ] 3.1 Set up the email provider or mailbox access and a test address
-- [ ] 3.2 Add pg-boss: start it with the server, create queues, run a separate worker process
+- [ ] 3.2 Add pg-boss: start it with the server, create queues, run a separate worker process (pg-boss is added, with the `classify-ticket` queue; its worker still runs in the server process)
 - [ ] 3.3 Prisma schema: `RawEmail` to store every incoming email as received
 - [ ] 3.4 Inbound endpoint (webhook or poller) that verifies the request, saves the raw email, queues a job and returns quickly
 - [ ] 3.5 Worker: parse the email (sender, subject, plain-text body, message IDs)
@@ -113,7 +113,7 @@ Goal: every new ticket is categorised and summarised automatically.
 - [ ] 5.2 Prisma: AI fields on the ticket (AI category, summary, when it was processed, any error)
 - [ ] 5.3 Write the classification and summary prompt, with the three categories and what each covers
 - [ ] 5.4 Call Claude with structured output; validate the result with Zod
-- [ ] 5.5 Queue an AI job after each new ticket is created; retry on failure
+- [x] 5.5 Queue an AI job after each new ticket is created; retry on failure (classification only, with OpenAI `gpt-5.4-nano`; see `server/src/classification.ts`)
 - [ ] 5.6 If classification fails, leave the category empty and show the ticket as "needs review"
 - [ ] 5.7 Show the summary in the ticket list and on the detail page
 - [ ] 5.8 Record when an agent changes the AI's category, so accuracy can be measured

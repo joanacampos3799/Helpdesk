@@ -4,8 +4,10 @@ import { SenderType, TicketCategory, TicketStatus } from '@helpdesk/shared'
 import type { TicketDetail } from '@helpdesk/shared'
 import {
   createOpenAIReplyPolisher,
+  createOpenAITicketClassifier,
   createOpenAITicketSummarizer,
   createReplyPolisher,
+  createTicketClassifier,
   createTicketSummarizer,
   POLISH_MODEL_ID,
   signReply,
@@ -269,5 +271,65 @@ describe('createOpenAITicketSummarizer', () => {
 
   test('is a summarizer with a key', () => {
     expect(createOpenAITicketSummarizer('sk-test')).toBeFunction()
+  })
+})
+
+describe('createTicketClassifier', () => {
+  const email = { subject: 'Charged twice', body: 'Please refund me.' }
+
+  test('answers the category the model chose', async () => {
+    const model = mockModel(
+      JSON.stringify({ result: TicketCategory.RefundRequest }),
+    )
+    expect(await createTicketClassifier(model)(email)).toBe(
+      TicketCategory.RefundRequest,
+    )
+  })
+
+  test('asks for one of the categories, with the email in the prompt', async () => {
+    const model = mockModel(
+      JSON.stringify({ result: TicketCategory.GeneralQuestion }),
+    )
+    await createTicketClassifier(model)({
+      subject: 'Charged twice',
+      body: 'Please refund me.' + 'x'.repeat(5_000) + 'END',
+    })
+    expect(model.doGenerateCalls).toHaveLength(1)
+    const call = model.doGenerateCalls[0]!
+    expect(JSON.stringify(call.responseFormat)).toContain(
+      JSON.stringify(Object.values(TicketCategory)),
+    )
+    const prompt = JSON.stringify(call.prompt)
+    expect(prompt).toContain('<subject>Charged twice</subject>')
+    expect(prompt).toContain('Please refund me.')
+    // The body is cut, like the polish context.
+    expect(prompt).not.toContain('END')
+  })
+
+  test('rejects an answer that is not a category', async () => {
+    const model = mockModel(JSON.stringify({ result: 'spam' }))
+    await expect(createTicketClassifier(model)(email)).rejects.toThrow()
+  })
+
+  test('rejects when the model fails', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error('model down')
+      },
+    })
+    await expect(createTicketClassifier(model)(email)).rejects.toThrow(
+      'model down',
+    )
+  })
+})
+
+describe('createOpenAITicketClassifier', () => {
+  test('is undefined without an API key', () => {
+    expect(createOpenAITicketClassifier(undefined)).toBeUndefined()
+    expect(createOpenAITicketClassifier('')).toBeUndefined()
+  })
+
+  test('is a classifier with a key', () => {
+    expect(createOpenAITicketClassifier('sk-test')).toBeFunction()
   })
 })

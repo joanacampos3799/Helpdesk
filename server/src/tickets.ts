@@ -199,12 +199,14 @@ export async function createReply(
 
 /**
  * Creates a new ticket from an inbound email: open, unassigned, with the
- * default category. Without a display name the sender's address is used as
- * the name. Returns the new ticket's id.
+ * default category, or with none when `uncategorized` is set (the AI
+ * classifies it afterwards; see `classifyTicket()`). Without a display name
+ * the sender's address is used as the name. Returns the new ticket's id.
  */
 export async function createTicketFromEmail(
   db: Db,
   email: InboundEmail,
+  { uncategorized = false }: { uncategorized?: boolean } = {},
 ): Promise<number> {
   const senderEmail = email.from.toLowerCase()
   const ticket = await db.ticket.create({
@@ -214,6 +216,7 @@ export async function createTicketFromEmail(
       senderName: email.fromName ?? senderEmail,
       body: email.body,
       bodyHtml: email.bodyHtml ?? null,
+      ...(uncategorized ? { category: null } : {}),
     },
     select: { id: true },
   })

@@ -5,6 +5,7 @@ import {
   beforeEach,
   describe,
   expect,
+  spyOn,
   test,
 } from 'bun:test'
 import type { Server } from 'node:http'
@@ -19,6 +20,7 @@ import {
 import type { ApiError, InboundEmailResponse } from '@helpdesk/shared'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
+import type { QueueTicketClassification } from './classification.ts'
 import { createRequireWebhookSecret } from './require-webhook-secret.ts'
 import { resetTestDb, testDb } from './test/db.ts'
 import { createCredentialUser } from './users.ts'
@@ -42,14 +44,21 @@ const email = {
 
 const servers: Server[] = []
 
-/** Starts the app and returns its base URL; `null`: no webhook secret set. */
-async function start(webhookSecret: string | null = secret) {
+/**
+ * Starts the app and returns its base URL; `null`: no webhook secret set.
+ * `queueClassification`: the background classification queue (unset: none).
+ */
+async function start(
+  webhookSecret: string | null = secret,
+  queueClassification?: QueueTicketClassification,
+) {
   const server = await new Promise<Server>((resolve) => {
     const s = createApp({
       checkDatabase: async () => {},
       auth,
       db: testDb,
       webhookSecret: webhookSecret ?? undefined,
+      queueClassification,
     }).listen(0, () => resolve(s))
   })
   servers.push(server)
@@ -107,6 +116,37 @@ describe('POST /api/inbound-email', () => {
     const saved = await testDb.ticket.findFirstOrThrow()
     expect(saved.senderName).toBe('sam@uni.example')
     expect(saved.bodyHtml).toBeNull()
+  })
+
+  test('with a classification queue, creates the ticket uncategorized and queues it', async () => {
+    const queued: number[] = []
+    const baseUrl = await start(secret, async (id) => {
+      queued.push(id)
+    })
+    const res = await post(baseUrl, email)
+    expect(res.status).toBe(201)
+    const { ticket } = (await res.json()) as InboundEmailResponse
+
+    expect(queued).toEqual([ticket.id])
+    const saved = await testDb.ticket.findUniqueOrThrow({
+      where: { id: ticket.id },
+    })
+    expect(saved.category).toBeNull()
+  })
+
+  test('answers 201 and keeps the ticket when queueing fails', async () => {
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const baseUrl = await start(secret, async () => {
+        throw new Error('queue down')
+      })
+      const res = await post(baseUrl, email)
+      expect(res.status).toBe(201)
+      expect(await testDb.ticket.count()).toBe(1)
+      expect(error).toHaveBeenCalled()
+    } finally {
+      error.mockRestore()
+    }
   })
 
   test('answers 401 without the right secret and creates nothing', async () => {

@@ -1,8 +1,10 @@
 import {
   createOpenAIReplyPolisher,
+  createOpenAITicketClassifier,
   createOpenAITicketSummarizer,
 } from './ai.ts'
 import { createApp } from './app.ts'
+import { startClassificationJobs } from './classification.ts'
 import { auth, checkDatabase, prisma } from './db.ts'
 
 const port = Number(process.env.PORT ?? 3000)
@@ -12,6 +14,18 @@ function parseTrustProxy(value: string | undefined): number | string | false {
   if (!value) return false
   return /^\d+$/.test(value) ? Number(value) : value
 }
+
+// Unset or empty OPENAI_API_KEY: no background classification; new tickets
+// keep the default category.
+const classify = createOpenAITicketClassifier(process.env.OPENAI_API_KEY)
+const classificationJobs = classify
+  ? await startClassificationJobs({
+      // Checked by db.ts, which throws when it is missing.
+      connectionString: process.env.DATABASE_URL!,
+      db: prisma,
+      classify,
+    })
+  : undefined
 
 const app = createApp({
   checkDatabase,
@@ -24,6 +38,7 @@ const app = createApp({
   polishReply: createOpenAIReplyPolisher(process.env.OPENAI_API_KEY),
   // Unset or empty: the ticket "Summarize" endpoint answers 503.
   summarizeTicket: createOpenAITicketSummarizer(process.env.OPENAI_API_KEY),
+  queueClassification: classificationJobs?.queue,
 })
 
 const server = app.listen(port, () => {
@@ -33,6 +48,8 @@ const server = app.listen(port, () => {
 async function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`)
   server.close()
+  // Lets a running classification finish (up to pg-boss's 30 s timeout).
+  await classificationJobs?.stop()
   await prisma.$disconnect()
   process.exit(0)
 }

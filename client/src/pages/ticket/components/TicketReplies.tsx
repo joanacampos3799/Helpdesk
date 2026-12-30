@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { SenderType } from '@helpdesk/shared'
 import type { TicketDetail, TicketReply } from '@helpdesk/shared'
 import { dateTimeFormat } from '@/helpers/format'
 import { cn } from '@/helpers/utils'
+import { EmailBody, EmailViewToggle } from '@/pages/ticket/components/EmailBody'
+import type { EmailView } from '@/pages/ticket/components/EmailBody'
 import { ReplyForm } from '@/pages/ticket/components/ReplyForm'
 import { Badge } from '@/ui/badge'
 import { Card, CardContent, CardHeader } from '@/ui/card'
@@ -10,7 +13,8 @@ import { Separator } from '@/ui/separator'
 /**
  * The ticket's reply thread, oldest first, and the form to add a reply. Each
  * reply says whose it is: the student's (named after the ticket's sender) or
- * an agent's, and the two have different backgrounds.
+ * an agent's, and the two have different backgrounds. A student's reply that
+ * came with an HTML version can be switched to "Formatted", like the message.
  */
 export function TicketReplies({ ticket }: { ticket: TicketDetail }) {
   const { replies } = ticket
@@ -49,6 +53,7 @@ function Reply({
   reply: TicketReply
   ticket: TicketDetail
 }) {
+  const [view, setView] = useState<EmailView>('text')
   const student = reply.senderType === SenderType.Student
   return (
     <article
@@ -65,11 +70,20 @@ function Reply({
             {student ? 'Student' : 'Agent'}
           </Badge>
         </span>
-        <time dateTime={reply.createdAt} className="text-muted-foreground">
-          {dateTimeFormat.format(new Date(reply.createdAt))}
-        </time>
+        <span className="flex flex-wrap items-center gap-2">
+          <time dateTime={reply.createdAt} className="text-muted-foreground">
+            {dateTimeFormat.format(new Date(reply.createdAt))}
+          </time>
+          {reply.bodyHtml !== null && (
+            <EmailViewToggle
+              label="Reply view"
+              view={view}
+              onChange={setView}
+            />
+          )}
+        </span>
       </header>
-      <p className="text-sm whitespace-pre-wrap">{reply.body}</p>
+      <EmailBody body={reply.body} bodyHtml={reply.bodyHtml} view={view} />
     </article>
   )
 }

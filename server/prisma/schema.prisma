@@ -134,8 +134,10 @@ model TicketReply {
   ticketId   Int
   ticket     Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   senderType SenderType
-  // Plain text.
+  // Plain text, and the HTML version a student's email reply had, if any.
+  // Agent replies are written as plain text in the app: no HTML.
   body       String
+  bodyHtml   String?
   createdAt  DateTime   @default(now())
 
   @@index([ticketId, createdAt])

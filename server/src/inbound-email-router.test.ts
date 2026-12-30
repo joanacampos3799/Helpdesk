@@ -10,7 +10,12 @@ import {
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
-import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import {
+  EMAIL_HTML_MAX_LENGTH,
+  Role,
+  TicketCategory,
+  TicketStatus,
+} from '@helpdesk/shared'
 import type { ApiError, InboundEmailResponse } from '@helpdesk/shared'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
@@ -178,9 +183,25 @@ describe('POST /api/inbound-email', () => {
     expect((await res.json()) as ApiError).toEqual({ error: 'Invalid JSON.' })
   })
 
+  test('answers 400 for an HTML body over the maximum length', async () => {
+    const baseUrl = await start()
+    const res = await post(baseUrl, {
+      ...email,
+      bodyHtml: 'x'.repeat(EMAIL_HTML_MAX_LENGTH + 1),
+    })
+    expect(res.status).toBe(400)
+    expect((await res.json()) as ApiError).toEqual({
+      error: `HTML body must be at most ${EMAIL_HTML_MAX_LENGTH} characters.`,
+    })
+    expect(await testDb.ticket.count()).toBe(0)
+  })
+
   test('accepts emails over 100kb and refuses bodies over 1mb', async () => {
     const baseUrl = await start()
-    let res = await post(baseUrl, { ...email, bodyHtml: 'x'.repeat(500_000) })
+    let res = await post(baseUrl, {
+      ...email,
+      bodyHtml: 'x'.repeat(EMAIL_HTML_MAX_LENGTH),
+    })
     expect(res.status).toBe(201)
 
     res = await post(baseUrl, { ...email, bodyHtml: 'x'.repeat(1_100_000) })

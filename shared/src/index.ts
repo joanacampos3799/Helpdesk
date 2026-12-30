@@ -244,6 +244,11 @@ export interface TicketReply {
   senderType: SenderType
   /** Plain text. */
   body: string
+  /**
+   * The HTML version of a student's email reply, if it had one; always null
+   * for agent replies. Untrusted: render only through the client's SafeHtml.
+   */
+  bodyHtml: string | null
   /** ISO 8601. */
   createdAt: string
 }
@@ -252,7 +257,7 @@ export interface TicketReply {
 export interface TicketDetail extends TicketListItem {
   /** Plain text. */
   body: string
-  /** The email's HTML version, if it had one. Untrusted: never render as HTML. */
+  /** The email's HTML version, if it had one. Untrusted: render only through the client's SafeHtml. */
   bodyHtml: string | null
   /** Oldest first. */
   replies: TicketReply[]
@@ -309,6 +314,25 @@ export interface CreateReplyResponse {
   reply: TicketReply
 }
 
+/** Longest sender display name of an inbound email, in characters. */
+export const EMAIL_FROM_NAME_MAX_LENGTH = 200
+
+/** Longest subject of an inbound email, in characters. */
+export const EMAIL_SUBJECT_MAX_LENGTH = 500
+
+/**
+ * Longest plain-text body of an inbound email, in characters. With the HTML
+ * version's limit it still fits the webhook's 1 MB request limit.
+ */
+export const EMAIL_BODY_MAX_LENGTH = 100_000
+
+/**
+ * Longest HTML version of an inbound email, in characters. Half the webhook's
+ * 1 MB request limit, so the plain-text body and the rest still fit; it also
+ * bounds what the client sanitises and renders.
+ */
+export const EMAIL_HTML_MAX_LENGTH = 500_000
+
 /**
  * An email received by the support mailbox, which becomes a ticket. Email
  * ingestion validates what it parsed from the message with this schema.
@@ -318,13 +342,42 @@ export const inboundEmailSchema = z.object({
   /** The sender's display name, if the email had one. */
   fromName: z.preprocess(
     (value) => (typeof value === 'string' ? value.trim() : value),
-    z.preprocess(emptyToUndefined, z.string().optional()),
+    z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .max(
+          EMAIL_FROM_NAME_MAX_LENGTH,
+          `Sender name must be at most ${EMAIL_FROM_NAME_MAX_LENGTH} characters.`,
+        )
+        .optional(),
+    ),
   ),
-  subject: z.string().trim().min(1, 'Subject is required.'),
+  subject: z
+    .string()
+    .trim()
+    .min(1, 'Subject is required.')
+    .max(
+      EMAIL_SUBJECT_MAX_LENGTH,
+      `Subject must be at most ${EMAIL_SUBJECT_MAX_LENGTH} characters.`,
+    ),
   /** Plain text. */
-  body: z.string().trim().min(1, 'Body is required.'),
-  /** The HTML version, if the email had one. Untrusted: never render as HTML. */
-  bodyHtml: z.string().optional(),
+  body: z
+    .string()
+    .trim()
+    .min(1, 'Body is required.')
+    .max(
+      EMAIL_BODY_MAX_LENGTH,
+      `Body must be at most ${EMAIL_BODY_MAX_LENGTH} characters.`,
+    ),
+  /** The HTML version, if the email had one. Untrusted: render only through the client's SafeHtml. */
+  bodyHtml: z
+    .string()
+    .max(
+      EMAIL_HTML_MAX_LENGTH,
+      `HTML body must be at most ${EMAIL_HTML_MAX_LENGTH} characters.`,
+    )
+    .optional(),
 })
 
 export type InboundEmail = z.infer<typeof inboundEmailSchema>

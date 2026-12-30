@@ -1,7 +1,13 @@
 // The inbound email schema (from @helpdesk/shared), which email ingestion
 // uses to check what it parsed before creating a ticket.
 import { describe, expect, test } from 'bun:test'
-import { inboundEmailSchema } from '@helpdesk/shared'
+import {
+  EMAIL_BODY_MAX_LENGTH,
+  EMAIL_FROM_NAME_MAX_LENGTH,
+  EMAIL_HTML_MAX_LENGTH,
+  EMAIL_SUBJECT_MAX_LENGTH,
+  inboundEmailSchema,
+} from '@helpdesk/shared'
 
 const valid = {
   from: 'sam@uni.example',
@@ -31,6 +37,40 @@ describe('inboundEmailSchema', () => {
     expect(parsed.fromName).toBeUndefined()
     expect(parsed.subject).toBe('Cannot log in')
     expect(parsed.body).toBe('Hi')
+  })
+
+  const maxLengths = [
+    ['fromName', EMAIL_FROM_NAME_MAX_LENGTH, 'Sender name'],
+    ['subject', EMAIL_SUBJECT_MAX_LENGTH, 'Subject'],
+    ['body', EMAIL_BODY_MAX_LENGTH, 'Body'],
+    ['bodyHtml', EMAIL_HTML_MAX_LENGTH, 'HTML body'],
+  ] as const
+
+  test.each(maxLengths)('accepts a %s of %i characters', (field, max) => {
+    const value = 'x'.repeat(max)
+    expect(inboundEmailSchema.parse({ ...valid, [field]: value })[field]).toBe(
+      value,
+    )
+  })
+
+  test.each(maxLengths)(
+    'rejects a %s of %i characters plus one',
+    (field, max, label) => {
+      const result = inboundEmailSchema.safeParse({
+        ...valid,
+        [field]: 'x'.repeat(max + 1),
+      })
+      expect(result.error?.issues[0]?.message).toBe(
+        `${label} must be at most ${max} characters.`,
+      )
+    },
+  )
+
+  test('checks the length after trimming', () => {
+    const subject = ` ${'x'.repeat(EMAIL_SUBJECT_MAX_LENGTH)} `
+    expect(inboundEmailSchema.safeParse({ ...valid, subject }).success).toBe(
+      true,
+    )
   })
 
   test.each([

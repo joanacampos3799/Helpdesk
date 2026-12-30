@@ -39,7 +39,7 @@ Work through each area that applies. Trace real data flow; don't flag a pattern 
 - Error responses don't leak stack traces, SQL or internal messages (the error handler returns generic JSON).
 
 **Client (React, `client/src`)**
-- No `dangerouslySetInnerHTML` with ticket, email or AI content. Email bodies and AI drafts are untrusted HTML: if they're ever rendered as HTML, they must be sanitised.
+- Email bodies and AI drafts are untrusted HTML. The only `dangerouslySetInnerHTML` allowed is in `client/src/ui/SafeHtml.tsx`, which cleans its input with `sanitizeHtml()` (`client/src/helpers/sanitize-html.ts`, DOMPurify with a strict allow-list). Flag any other use, and any widening of that allow-list (images, `style`, `class`, `id`, other URL schemes).
 - Redirect targets from the URL go through `safeRedirectPath()` (open redirect).
 - No secrets or server-only env vars in client code (anything Vite bundles is public).
 - Role checks in the UI are matched by server checks.

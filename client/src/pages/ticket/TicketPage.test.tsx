@@ -390,18 +390,21 @@ describe('replies', () => {
       id: 1,
       senderType: SenderType.Agent,
       body: 'Hi Lena,\n\nWhich browser do you use?',
+      bodyHtml: null,
       createdAt: '2026-12-20T14:00:00.000Z',
     },
     {
       id: 2,
       senderType: SenderType.Student,
       body: 'Firefox.',
+      bodyHtml: null,
       createdAt: '2026-12-20T15:00:00.000Z',
     },
     {
       id: 3,
       senderType: SenderType.Agent,
       body: 'Please try again now.',
+      bodyHtml: null,
       createdAt: '2026-12-20T15:30:00.000Z',
     },
   ]

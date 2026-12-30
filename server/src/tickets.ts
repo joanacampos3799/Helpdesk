@@ -127,6 +127,7 @@ const replySelect = {
   id: true,
   senderType: true,
   body: true,
+  bodyHtml: true,
   createdAt: true,
 } satisfies Prisma.TicketReplySelect
 
@@ -138,6 +139,7 @@ function toTicketReply(reply: ReplyRow): TicketReply {
     // Same values as the Prisma enum (checked in enum-check.ts).
     senderType: reply.senderType as SenderType,
     body: reply.body,
+    bodyHtml: reply.bodyHtml,
     createdAt: reply.createdAt.toISOString(),
   }
 }

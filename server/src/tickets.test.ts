@@ -419,7 +419,7 @@ describe('GET /api/tickets/:id', () => {
     expect(body.replies).toEqual([])
   })
 
-  test("returns the ticket's replies oldest first, with their sender type", async () => {
+  test("returns the ticket's replies oldest first, with their sender type and HTML", async () => {
     const { cookie } = await signedIn('agent@example.com')
     const { id } = await ticket()
     const other = await ticket()
@@ -442,6 +442,7 @@ describe('GET /api/tickets/:id', () => {
           ticketId: id,
           senderType: SenderType.Student,
           body: 'Second',
+          bodyHtml: '<p>Second</p>',
           createdAt: new Date('2026-01-02T10:00:00Z'),
         },
         { ticketId: other.id, senderType: SenderType.Agent, body: 'Elsewhere' },
@@ -455,18 +456,21 @@ describe('GET /api/tickets/:id', () => {
         id: expect.any(Number),
         senderType: SenderType.Agent,
         body: 'First',
+        bodyHtml: null,
         createdAt: '2026-01-02T09:00:00.000Z',
       },
       {
         id: expect.any(Number),
         senderType: SenderType.Student,
         body: 'Second',
+        bodyHtml: '<p>Second</p>',
         createdAt: '2026-01-02T10:00:00.000Z',
       },
       {
         id: expect.any(Number),
         senderType: SenderType.Agent,
         body: 'Third',
+        bodyHtml: null,
         createdAt: '2026-01-02T11:00:00.000Z',
       },
     ])
@@ -674,6 +678,7 @@ describe('POST /api/tickets/:id/replies', () => {
       id: expect.any(Number),
       senderType: SenderType.Agent,
       body: 'Hi Sam,\n\nTry again now.',
+      bodyHtml: null,
       createdAt: expect.any(String),
     })
 
@@ -683,6 +688,7 @@ describe('POST /api/tickets/:id/replies', () => {
       id: reply.id,
       senderType: SenderType.Agent,
       body: 'Hi Sam,\n\nTry again now.',
+      bodyHtml: null,
     })
   })
 

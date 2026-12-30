@@ -1,10 +1,10 @@
 import { useParams } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { TicketHeader } from '@/pages/ticket/components/TicketHeader'
+import { TicketMessage } from '@/pages/ticket/components/TicketMessage'
 import { TicketReplies } from '@/pages/ticket/components/TicketReplies'
 import { UpdateTicket } from '@/pages/ticket/components/UpdateTicket'
 import { ticketQuery } from '@/pages/ticket/queries/ticket'
-import { Card, CardContent, CardHeader } from '@/ui/card'
 
 /**
  * The ticket the URL names. Left: title, sender, dates, its message, and the
@@ -26,20 +26,7 @@ export function TicketDetails() {
       <div className="flex flex-col gap-6">
         <TicketHeader ticket={ticket} />
 
-        <section aria-labelledby="ticket-body">
-          <Card>
-            <CardHeader>
-              <h2 id="ticket-body" className="text-lg font-semibold">
-                Message
-              </h2>
-            </CardHeader>
-            <CardContent>
-              {/* The plain-text body only: bodyHtml is untrusted email HTML and
-                is never rendered as HTML. */}
-              <p className="text-sm whitespace-pre-wrap">{ticket.body}</p>
-            </CardContent>
-          </Card>
-        </section>
+        <TicketMessage ticket={ticket} />
 
         <TicketReplies ticket={ticket} />
       </div>

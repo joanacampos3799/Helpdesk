@@ -31,7 +31,7 @@ export function TicketSummary() {
       <div>
         <Button
           type="button"
-          variant="outline"
+          variant="ai"
           disabled={summarizing}
           onClick={onSummarize}
         >
@@ -42,7 +42,7 @@ export function TicketSummary() {
       <ErrorAlert title="Could not summarize the ticket" error={error} />
       {summary !== null && (
         <section aria-labelledby="ticket-summary" aria-busy={summarizing}>
-          <Card>
+          <Card className="bg-ai-soft">
             <CardHeader>
               <h2
                 id="ticket-summary"

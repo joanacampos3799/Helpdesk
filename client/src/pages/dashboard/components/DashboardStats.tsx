@@ -1,4 +1,11 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
+import {
+  BotIcon,
+  ChartPieIcon,
+  ClockIcon,
+  InboxIcon,
+  LayersIcon,
+} from 'lucide-react'
 import { formatDuration } from '@/helpers/format'
 import { dashboardQuery } from '@/pages/dashboard/queries/dashboard'
 import { StatTile } from '@/pages/dashboard/components/StatTile'
@@ -12,29 +19,36 @@ const percentFormat = new Intl.NumberFormat(undefined, {
 /** Shown in place of a figure there is nothing to compute from yet. */
 const NONE = '—'
 
-/** The dashboard's stat tiles. */
+/** The dashboard's figures, each with its icon; one row on wide screens. */
 export function DashboardStats() {
   // Already in the cache: dashboardLoader fetched it before this rendered.
   const { data } = useSuspenseQuery(dashboardQuery)
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+    <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-5 lg:gap-x-5">
       <StatTile
         label="Total tickets"
+        icon={LayersIcon}
+        tone="neutral"
         value={countFormat.format(data.totalTickets)}
         hint="Every ticket received"
       />
       <StatTile
         label="Open tickets"
+        icon={InboxIcon}
         value={countFormat.format(data.openTickets)}
         hint="Waiting for an agent"
       />
       <StatTile
         label="Resolved by AI"
+        icon={BotIcon}
+        tone="ai"
         value={countFormat.format(data.aiResolvedTickets)}
         hint="Answered by the AI with no agent reply"
       />
       <StatTile
         label="Resolved by AI (%)"
+        icon={ChartPieIcon}
+        tone="ai"
         value={
           data.aiResolvedPercent === null
             ? NONE
@@ -44,6 +58,7 @@ export function DashboardStats() {
       />
       <StatTile
         label="Average resolution time"
+        icon={ClockIcon}
         value={
           data.averageResolutionMs === null
             ? NONE

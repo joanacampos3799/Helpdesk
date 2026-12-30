@@ -1,13 +1,20 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
-@import '@fontsource-variable/geist';
+@import '@fontsource-variable/onest';
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: 'Geist Variable', sans-serif;
+  --font-sans: 'Onest Variable', sans-serif;
+  /* Helpdesk's own colours (see :root): brand for text and icons on light
+     backgrounds, ai for everything the AI does, chart-bar for chart bars. */
+  --color-brand: var(--brand);
+  --color-ai: var(--ai);
+  --color-ai-foreground: var(--ai-foreground);
+  --color-ai-soft: var(--ai-soft);
+  --color-chart-bar: var(--chart-bar);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,31 +55,38 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Sky palette. Primary is a light sky fill with dark text on it; light sky is
+   too faint for text on white, so links, icons and focus rings use --brand. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --background: #ffffff;
+  --foreground: #24313d;
+  --card: #ffffff;
+  --card-foreground: #24313d;
+  --popover: #ffffff;
+  --popover-foreground: #24313d;
+  --primary: #aedaf7;
+  --primary-foreground: #24313d;
+  --secondary: #f2f7fb;
+  --secondary-foreground: #24313d;
+  --muted: #f2f7fb;
+  --muted-foreground: #5f6f7d;
+  --accent: #e1effa;
+  --accent-foreground: #24313d;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: #d8e5ef;
+  --input: #d8e5ef;
+  --ring: #2876ba;
+  --brand: #2876ba;
+  --ai: #dcd3ff;
+  --ai-foreground: #24313d;
+  --ai-soft: #f3f0ff;
+  --chart-bar: #6db6ea;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
+  --radius: 0.875rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -102,6 +116,11 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+  --brand: #7cc0ef;
+  --ai: #4a3f7a;
+  --ai-foreground: #f3f0ff;
+  --ai-soft: #2c2645;
+  --chart-bar: #6db6ea;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);

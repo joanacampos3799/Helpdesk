@@ -158,9 +158,9 @@ export function TicketsPerDayChart() {
                   >
                     <div
                       className={cn(
-                        // Black (the theme's primary; near-white in dark
-                        // mode, so the bars stay visible on the dark card).
-                        'w-full max-w-6 rounded-t-[4px] bg-primary',
+                        // The theme's chart-bar colour: a mid sky blue,
+                        // darker than the primary fill so bars stay visible.
+                        'w-full max-w-6 rounded-t-[4px] bg-chart-bar',
                         active === index && 'opacity-70',
                       )}
                       style={{ height: percent(day.count) }}

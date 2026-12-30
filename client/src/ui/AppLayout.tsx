@@ -1,8 +1,16 @@
 import { Form, Link, Outlet, useMatches, useNavigation } from 'react-router'
+import {
+  InboxIcon,
+  LayoutDashboardIcon,
+  LogOutIcon,
+  UsersIcon,
+} from 'lucide-react'
 import { Role } from '@helpdesk/shared'
+import { initials } from '@/helpers/format'
 import { cn } from '@/helpers/utils'
 import { isFullWidth } from '@/helpers/route-handle'
 import { Button } from '@/ui/button'
+import { Logo } from '@/ui/Logo'
 import { NavItem } from '@/ui/NavItem'
 import { useCurrentUser } from '@/hooks/useCurrentUser'
 
@@ -20,24 +28,45 @@ export function AppLayout() {
   return (
     <div className="min-h-svh">
       <header className="border-b">
-        <nav className="flex h-14 items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <Link to="/" className="font-semibold">
+        <nav className="flex min-h-16 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <Link
+              to="/"
+              className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-foreground hover:no-underline"
+            >
+              <Logo />
               Helpdesk
             </Link>
-            <NavItem to="/dashboard">Dashboard</NavItem>
-            <NavItem to="/tickets">Tickets</NavItem>
-            {user.role === Role.Admin && <NavItem to="/users">Users</NavItem>}
+            <div className="flex items-center gap-1 rounded-full bg-muted p-1">
+              <NavItem to="/dashboard" icon={LayoutDashboardIcon}>
+                Dashboard
+              </NavItem>
+              <NavItem to="/tickets" icon={InboxIcon}>
+                Tickets
+              </NavItem>
+              {user.role === Role.Admin && (
+                <NavItem to="/users" icon={UsersIcon}>
+                  Users
+                </NavItem>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-muted-foreground">{user.name}</span>
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className="grid size-8 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
+            >
+              {initials(user.name)}
+            </span>
+            <span className="text-sm font-semibold">{user.name}</span>
             <Form method="post" action="/logout">
               <Button
                 type="submit"
                 variant="outline"
-                size="sm"
+                className="rounded-full"
                 disabled={signingOut}
               >
+                <LogOutIcon aria-hidden />
                 {signingOut ? 'Signing out…' : 'Sign out'}
               </Button>
             </Form>

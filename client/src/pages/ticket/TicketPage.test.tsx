@@ -424,7 +424,7 @@ test('shows the "Summarize" button below the message and above the replies, for 
   for (const user of [testAdmin, agent]) {
     const { unmount } = renderTicketPage({ user })
     const button = screen.getByRole('button', { name: 'Summarize' })
-    const replies = screen.getByRole('region', { name: 'Replies' })
+    const replies = screen.getByRole('region', { name: 'Conversation' })
     expect(
       messageSection().compareDocumentPosition(button) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -466,7 +466,7 @@ describe('replies', () => {
   ]
 
   function repliesSection() {
-    return screen.getByRole('region', { name: 'Replies' })
+    return screen.getByRole('region', { name: 'Conversation' })
   }
 
   function replyBox() {

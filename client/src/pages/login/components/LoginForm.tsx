@@ -49,6 +49,7 @@ export function LoginForm() {
               <Input
                 {...field}
                 id="login-email"
+                className="h-11 rounded-xl px-4 text-base"
                 type="email"
                 autoComplete="email"
                 aria-invalid={fieldState.invalid}
@@ -66,6 +67,7 @@ export function LoginForm() {
               <Input
                 {...field}
                 id="login-password"
+                className="h-11 rounded-xl px-4 text-base"
                 type="password"
                 autoComplete="current-password"
                 aria-invalid={fieldState.invalid}
@@ -75,7 +77,11 @@ export function LoginForm() {
           )}
         />
         <ErrorAlert title="Could not sign in" error={actionData?.error} />
-        <Button type="submit" disabled={submitting}>
+        <Button
+          type="submit"
+          disabled={submitting}
+          className="h-12 rounded-full text-base font-bold"
+        >
           {submitting && <Spinner />}
           {submitting ? 'Signing in…' : 'Sign in'}
         </Button>

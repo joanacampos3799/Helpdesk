@@ -1,3 +1,4 @@
+import { BotIcon } from 'lucide-react'
 import { AI_AGENT_ID, Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
 import { DeleteUserDialog } from '@/pages/users/components/DeleteUserDialog'
@@ -53,6 +54,14 @@ export function UsersTable({
             users.map((user) => (
               <TableRow key={user.id}>
                 <TableCell className="font-medium">
+                  {user.id === AI_AGENT_ID && (
+                    <span
+                      aria-hidden
+                      className="mr-2 inline-grid size-6 place-items-center rounded-full bg-ai align-middle text-ai-foreground"
+                    >
+                      <BotIcon className="size-3.5" />
+                    </span>
+                  )}
                   {user.name}
                   {user.id === currentUserId && (
                     <span className="text-muted-foreground"> (you)</span>

@@ -100,7 +100,7 @@ export function ReplyForm() {
         <div className="flex justify-end gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ai"
             disabled={busy || empty}
             onClick={form.handleSubmit(onPolish)}
           >

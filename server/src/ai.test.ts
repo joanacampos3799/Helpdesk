@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { MockLanguageModelV4 } from 'ai/test'
+import { SenderType, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import type { TicketDetail } from '@helpdesk/shared'
 import {
   createOpenAIReplyPolisher,
+  createOpenAITicketSummarizer,
   createReplyPolisher,
+  createTicketSummarizer,
   POLISH_MODEL_ID,
   signReply,
 } from './ai.ts'
@@ -144,5 +148,126 @@ describe('createOpenAIReplyPolisher', () => {
 
   test('is a polisher with a key', () => {
     expect(createOpenAIReplyPolisher('sk-test')).toBeFunction()
+  })
+})
+
+const ticket: TicketDetail = {
+  id: 7,
+  subject: 'Refund for the summer course',
+  status: TicketStatus.Open,
+  category: TicketCategory.RefundRequest,
+  senderEmail: 'lena@uni.example',
+  senderName: 'Lena Park',
+  assignedTo: null,
+  body: 'I paid twice for the summer course.',
+  bodyHtml: '<p>I paid twice</p>',
+  replies: [
+    {
+      id: 1,
+      senderType: SenderType.Agent,
+      body: 'Please send the receipts.',
+      bodyHtml: null,
+      createdAt: '2026-12-21T10:00:00.000Z',
+    },
+    {
+      id: 2,
+      senderType: SenderType.Student,
+      body: 'Here they are.',
+      bodyHtml: null,
+      createdAt: '2026-12-22T10:00:00.000Z',
+    },
+  ],
+  createdAt: '2026-12-20T10:00:00.000Z',
+  updatedAt: '2026-12-22T10:00:00.000Z',
+}
+
+describe('createTicketSummarizer', () => {
+  test("answers the model's text, trimmed", async () => {
+    const summarize = createTicketSummarizer(
+      mockModel('\n  Lena paid twice; receipts sent.  \n'),
+    )
+    expect(await summarize(ticket)).toBe('Lena paid twice; receipts sent.')
+  })
+
+  test('rejects with the error when the model fails', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error('model down')
+      },
+    })
+    await expect(createTicketSummarizer(model)(ticket)).rejects.toThrow(
+      'model down',
+    )
+  })
+
+  test('sends instructions, the ticket and every reply in order with its sender, as plain text', async () => {
+    const model = mockModel('ok')
+    await createTicketSummarizer(model)(ticket)
+
+    expect(model.doGenerateCalls).toHaveLength(1)
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt)
+    expect(prompt).toContain('summarise support tickets')
+    expect(prompt).toContain('<subject>Refund for the summer course</subject>')
+    expect(prompt).toContain('<student_name>Lena Park</student_name>')
+    expect(prompt).toContain('I paid twice for the summer course.')
+    expect(prompt).not.toContain('<p>')
+    const agent = prompt.indexOf(
+      '<reply from=\\"agent\\" date=\\"2026-12-21T10:00:00.000Z\\">Please send the receipts.</reply>',
+    )
+    const student = prompt.indexOf(
+      '<reply from=\\"student\\" date=\\"2026-12-22T10:00:00.000Z\\">Here they are.</reply>',
+    )
+    expect(agent).toBeGreaterThan(-1)
+    expect(student).toBeGreaterThan(agent)
+  })
+
+  test('says when there are no replies yet', async () => {
+    const model = mockModel('ok')
+    await createTicketSummarizer(model)({ ...ticket, replies: [] })
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt)
+    expect(prompt).toContain('(no replies yet)')
+  })
+
+  test('cuts each message to 4,000 characters', async () => {
+    const model = mockModel('ok')
+    await createTicketSummarizer(model)({
+      ...ticket,
+      body: 'a'.repeat(4_000) + 'CUT-1',
+      replies: [{ ...ticket.replies[0]!, body: 'c'.repeat(4_000) + 'CUT-2' }],
+    })
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt)
+    expect(prompt).toContain('a'.repeat(4_000))
+    expect(prompt).not.toContain('CUT-1')
+    expect(prompt).toContain('c'.repeat(4_000))
+    expect(prompt).not.toContain('CUT-2')
+  })
+
+  test('keeps the newest replies of a long thread and says how many older ones are left out', async () => {
+    const model = mockModel('ok')
+    const replies = Array.from({ length: 20 }, (_, i) => ({
+      ...ticket.replies[0]!,
+      id: i + 1,
+      body: `reply-${i + 1}:` + 'x'.repeat(3_000),
+    }))
+    await createTicketSummarizer(model)({ ...ticket, replies })
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt)
+    expect(prompt).toContain('reply-20:')
+    expect(prompt).not.toContain('reply-1:')
+    const kept = replies.filter((r) =>
+      prompt.includes(`${r.body.split(':')[0]}:`),
+    )
+    expect(kept.length).toBeGreaterThan(0)
+    expect(prompt).toContain(`(${20 - kept.length} older replies left out)`)
+  })
+})
+
+describe('createOpenAITicketSummarizer', () => {
+  test('is undefined without an API key', () => {
+    expect(createOpenAITicketSummarizer(undefined)).toBeUndefined()
+    expect(createOpenAITicketSummarizer('')).toBeUndefined()
+  })
+
+  test('is a summarizer with a key', () => {
+    expect(createOpenAITicketSummarizer('sk-test')).toBeFunction()
   })
 })

@@ -4,6 +4,7 @@ import type {
   CreateReplyResponse,
   PolishReplyResponse,
   TicketResponse,
+  TicketSummaryResponse,
 } from '@helpdesk/shared'
 import { api, throwRouteError } from '@/helpers/api'
 import { invalidResult, sendChange } from '@/helpers/action-result'
@@ -48,24 +49,38 @@ export type PolishActionData =
 /** The `intent` field of a POST that asks to polish the draft. */
 export const POLISH_INTENT = 'polish'
 
+/** What `ticketAction` returns for a summary request: the AI's summary. */
+export type SummaryActionData =
+  { ok: true; summary: string } | { ok: false; error: string }
+
+/** The `intent` field of a POST that asks for a summary of the ticket. */
+export const SUMMARIZE_INTENT = 'summarize'
+
 /**
  * Action of /tickets/:ticketId:
  * - PATCH (the property selects): see `updateTicketAction`.
  * - POST with `intent=polish` (the reply form's Polish button): see
  *   `polishAction`.
+ * - POST with `intent=summarize` (the Summarize button): see
+ *   `summarizeAction`.
  * - Other POSTs (the reply form): see `replyAction`.
  */
 export async function ticketAction(
   args: ActionFunctionArgs,
-): Promise<TicketActionData | PolishActionData> {
+): Promise<TicketActionData | PolishActionData | SummaryActionData> {
   switch (args.request.method.toUpperCase()) {
     case 'PATCH':
       return updateTicketAction(args)
     case 'POST': {
       const form = await args.request.clone().formData()
-      return form.get('intent') === POLISH_INTENT
-        ? polishAction(args)
-        : replyAction(args)
+      switch (form.get('intent')) {
+        case POLISH_INTENT:
+          return polishAction(args)
+        case SUMMARIZE_INTENT:
+          return summarizeAction(args)
+        default:
+          return replyAction(args)
+      }
     }
     default:
       throw new Response('Method not allowed', { status: 405 })
@@ -133,6 +148,33 @@ async function polishAction({
     },
   )
   return result.ok ? { ok: true, body: polished } : result
+}
+
+/**
+ * Asks the AI for a summary of the ticket and its replies (POST
+ * /api/tickets/:id/summary). A new one every time; saves nothing and
+ * refetches nothing. A missing ticket or the AI failing or being unavailable
+ * (404, 502, 503) comes back as a message to show.
+ */
+async function summarizeAction({
+  request,
+  params,
+}: ActionFunctionArgs): Promise<SummaryActionData> {
+  let summary = ''
+  const result = await sendChange(
+    request,
+    async () => {
+      const { data } = await api.post<TicketSummaryResponse>(
+        `${ticketPath(params)}/summary`,
+      )
+      summary = data.summary
+    },
+    {
+      fallback: 'Could not summarize the ticket.',
+      inlineStatuses: [404, 502, 503],
+    },
+  )
+  return result.ok ? { ok: true, summary } : result
 }
 
 /**

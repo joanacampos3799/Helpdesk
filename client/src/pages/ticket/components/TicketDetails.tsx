@@ -3,12 +3,14 @@ import { useSuspenseQuery } from '@tanstack/react-query'
 import { TicketHeader } from '@/pages/ticket/components/TicketHeader'
 import { TicketMessage } from '@/pages/ticket/components/TicketMessage'
 import { TicketReplies } from '@/pages/ticket/components/TicketReplies'
+import { TicketSummary } from '@/pages/ticket/components/TicketSummary'
 import { UpdateTicket } from '@/pages/ticket/components/UpdateTicket'
 import { ticketQuery } from '@/pages/ticket/queries/ticket'
 
 /**
- * The ticket the URL names. Left: title, sender, dates, its message, and the
- * reply thread with a box for a new reply.
+ * The ticket the URL names. Left: title, sender, dates, its message, the
+ * "Summarize" button (AI summary), and the reply thread with a box for a new
+ * reply.
  * Right ("Ticket properties"): status, category and assignee, each saved as
  * soon as it changes.
  */
@@ -27,6 +29,9 @@ export function TicketDetails() {
         <TicketHeader ticket={ticket} />
 
         <TicketMessage ticket={ticket} />
+
+        {/* Keyed so another ticket's page starts without a summary. */}
+        <TicketSummary key={ticket.id} />
 
         <TicketReplies ticket={ticket} />
       </div>

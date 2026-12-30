@@ -1,7 +1,16 @@
 import { Router } from 'express'
 import type { RequestHandler } from 'express'
-import { ticketListQuerySchema, updateTicketSchema } from '@helpdesk/shared'
-import type { TicketResponse, TicketsResponse } from '@helpdesk/shared'
+import {
+  SUMMARY_MAX_LENGTH,
+  ticketListQuerySchema,
+  updateTicketSchema,
+} from '@helpdesk/shared'
+import type {
+  TicketResponse,
+  TicketsResponse,
+  TicketSummaryResponse,
+} from '@helpdesk/shared'
+import type { TicketSummarizer } from './ai.ts'
 import type { Db } from './prisma.ts'
 import { parseIntId } from './route-params.ts'
 import {
@@ -12,6 +21,9 @@ import {
 } from './tickets.ts'
 import type { UpdateTicketResult } from './tickets.ts'
 import { sendError, validate } from './validation.ts'
+
+export const SUMMARY_UNAVAILABLE = 'Summaries are not available right now.'
+export const SUMMARY_FAILED = 'Could not summarize the ticket. Try again.'
 
 const updateErrors: Record<
   Exclude<UpdateTicketResult, { ok: true }>['reason'],
@@ -30,8 +42,13 @@ const updateErrors: Record<
  * Ticket endpoints, mounted at /api/tickets by `createApp()`. Every signed-in
  * user (agent or admin) may use them; who may assign whom is checked in
  * `updateTicket()`. Replies have their own router (`replies-router.ts`).
+ * `summarizeTicket` is undefined when no AI key is configured.
  */
-export function createTicketsRouter(db: Db, requireAuth: RequestHandler) {
+export function createTicketsRouter(
+  db: Db,
+  requireAuth: RequestHandler,
+  summarizeTicket?: TicketSummarizer,
+) {
   const router = Router()
   router.use(requireAuth)
 
@@ -72,6 +89,42 @@ export function createTicketsRouter(db: Db, requireAuth: RequestHandler) {
       return
     }
     const body: TicketResponse = { ticket: result.ticket }
+    res.json(body)
+  })
+
+  // POST /api/tickets/:id/summary: an AI summary of the ticket and its
+  // replies, made anew on every request (POST, so nothing caches it). Saves
+  // nothing.
+  router.post('/:id/summary', async (req, res) => {
+    const id = parseIntId(req.params.id)
+    if (id === null) {
+      sendError(res, 404, TICKET_NOT_FOUND)
+      return
+    }
+    if (!summarizeTicket) {
+      sendError(res, 503, SUMMARY_UNAVAILABLE)
+      return
+    }
+    const ticket = await getTicket(db, id)
+    if (!ticket) {
+      sendError(res, 404, TICKET_NOT_FOUND)
+      return
+    }
+
+    let summary: string
+    try {
+      summary = (await summarizeTicket(ticket)).trim()
+    } catch (err) {
+      console.error('Summarizing a ticket failed', err)
+      sendError(res, 502, SUMMARY_FAILED)
+      return
+    }
+    // An empty answer says nothing; an overlong one is not a summary.
+    if (!summary || summary.length > SUMMARY_MAX_LENGTH) {
+      sendError(res, 502, SUMMARY_FAILED)
+      return
+    }
+    const body: TicketSummaryResponse = { summary }
     res.json(body)
   })
 

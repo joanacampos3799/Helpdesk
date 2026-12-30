@@ -15,6 +15,7 @@ import {
   REPLY_MAX_LENGTH,
   Role,
   SenderType,
+  SUMMARY_MAX_LENGTH,
   TICKET_PAGE_SIZE_DEFAULT,
   TicketCategory,
   TicketStatus,
@@ -24,14 +25,17 @@ import type {
   CreateReplyResponse,
   PolishContext,
   PolishReplyResponse,
+  TicketDetail,
   TicketResponse,
   TicketsResponse,
+  TicketSummaryResponse,
 } from '@helpdesk/shared'
-import type { ReplyPolisher } from './ai.ts'
+import type { ReplyPolisher, TicketSummarizer } from './ai.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import type { Prisma } from './generated/prisma/client.ts'
 import { POLISH_FAILED, POLISH_UNAVAILABLE } from './replies-router.ts'
+import { SUMMARY_FAILED, SUMMARY_UNAVAILABLE } from './tickets-router.ts'
 import { resetTestDb, testDb } from './test/db.ts'
 import { createCredentialUser, deleteUser } from './users.ts'
 
@@ -50,11 +54,16 @@ let baseUrl: string
 /** Stands in for the AI: each test may replace it; records every call. */
 let polisher: ReplyPolisher
 let polishCalls: { draft: string; context: PolishContext }[]
+/** Stands in for the AI summary: each test may replace it; records every call. */
+let summarizer: TicketSummarizer
+let summaryCalls: TicketDetail[]
 
 beforeEach(async () => {
   await resetTestDb()
   polishCalls = []
   polisher = async (draft) => `Polished: ${draft}`
+  summaryCalls = []
+  summarizer = async (t) => `Summary of ${t.subject}`
   server = await new Promise<Server>((resolve) => {
     const s = createApp({
       checkDatabase: async () => {},
@@ -63,6 +72,10 @@ beforeEach(async () => {
       polishReply: (draft, context) => {
         polishCalls.push({ draft, context })
         return polisher(draft, context)
+      },
+      summarizeTicket: (t) => {
+        summaryCalls.push(t)
+        return summarizer(t)
       },
     }).listen(0, () => resolve(s))
   })
@@ -146,9 +159,11 @@ describe('without a session', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body: 'Hello' }),
       }),
+      await fetch(`${baseUrl}/api/tickets/${id}/summary`, { method: 'POST' }),
     ]) {
       expect(res.status).toBe(401)
     }
+    expect(summaryCalls).toHaveLength(0)
     expect((await testDb.ticket.findUnique({ where: { id } }))?.status).toBe(
       TicketStatus.Open,
     )
@@ -1014,6 +1029,147 @@ describe('POST /api/tickets/:id/replies/polish', () => {
       )
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: POLISH_UNAVAILABLE })
+    } finally {
+      noAi.close()
+    }
+  })
+})
+
+describe('POST /api/tickets/:id/summary', () => {
+  function summarize(id: number | string, cookie: string) {
+    return fetch(`${baseUrl}/api/tickets/${id}/summary`, {
+      method: 'POST',
+      headers: { cookie },
+    })
+  }
+
+  test('answers the summary of the ticket with its replies, and saves nothing', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id, updatedAt } = await ticket({
+      subject: 'Cannot log in',
+      body: 'My password does not work.',
+    })
+    await testDb.ticketReply.create({
+      data: { ticketId: id, senderType: SenderType.Agent, body: 'Reset it.' },
+    })
+    await testDb.ticketReply.create({
+      data: { ticketId: id, senderType: SenderType.Student, body: 'Works!' },
+    })
+
+    const res = await summarize(id, cookie)
+    expect(res.status).toBe(200)
+    expect((await res.json()) as TicketSummaryResponse).toEqual({
+      summary: 'Summary of Cannot log in',
+    })
+    expect(summaryCalls).toHaveLength(1)
+    expect(summaryCalls[0]).toMatchObject({
+      id,
+      subject: 'Cannot log in',
+      body: 'My password does not work.',
+      replies: [
+        { senderType: SenderType.Agent, body: 'Reset it.' },
+        { senderType: SenderType.Student, body: 'Works!' },
+      ],
+    })
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.updatedAt).toEqual(updatedAt)
+    expect(await testDb.ticketReply.count()).toBe(2)
+  })
+
+  test('makes a new summary on every request', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    let n = 0
+    summarizer = async () => `Summary ${++n}`
+
+    for (const expected of ['Summary 1', 'Summary 2']) {
+      const res = await summarize(id, cookie)
+      expect(((await res.json()) as TicketSummaryResponse).summary).toBe(
+        expected,
+      )
+    }
+    expect(summaryCalls).toHaveLength(2)
+  })
+
+  test('agents and the admin may summarize any ticket, closed ones too', async () => {
+    const bo = await signedIn('bo@example.com')
+    const ada = await signedIn('ada@example.com', Role.Admin)
+    const { id } = await ticket({
+      assignedToId: ada.id,
+      status: TicketStatus.Closed,
+    })
+    for (const { cookie } of [bo, ada]) {
+      expect((await summarize(id, cookie)).status).toBe(200)
+    }
+  })
+
+  test("trims the AI's answer", async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    summarizer = async () => '\n  The student cannot log in.  \n'
+
+    const res = await summarize(id, cookie)
+    expect((await res.json()) as TicketSummaryResponse).toEqual({
+      summary: 'The student cannot log in.',
+    })
+  })
+
+  test('answers 404 for a missing ticket or a malformed id without calling the AI', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const id of ['999', 'abc', '0']) {
+      const res = await summarize(id, cookie)
+      expect(res.status, id).toBe(404)
+      expect(await res.json()).toEqual({ error: 'Ticket not found.' })
+    }
+    expect(summaryCalls).toHaveLength(0)
+  })
+
+  test('answers 502 when the AI fails, without its details', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    summarizer = async () => {
+      throw new Error('secret upstream detail')
+    }
+    const error = console.error
+    console.error = () => {}
+    try {
+      const res = await summarize(id, cookie)
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ error: SUMMARY_FAILED })
+    } finally {
+      console.error = error
+    }
+  })
+
+  test('answers 502 when the AI answers nothing or more than a summary may hold', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    for (const answer of [' \n ', 'x'.repeat(SUMMARY_MAX_LENGTH + 1)]) {
+      summarizer = async () => answer
+      const res = await summarize(id, cookie)
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ error: SUMMARY_FAILED })
+    }
+  })
+
+  test('answers 503 when no AI is configured', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    const noAi = await new Promise<Server>((resolve) => {
+      const s = createApp({
+        checkDatabase: async () => {},
+        auth,
+        db: testDb,
+      }).listen(0, () => resolve(s))
+    })
+    try {
+      const port = (noAi.address() as AddressInfo).port
+      const res = await fetch(
+        `http://127.0.0.1:${port}/api/tickets/${id}/summary`,
+        { method: 'POST', headers: { cookie } },
+      )
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: SUMMARY_UNAVAILABLE })
     } finally {
       noAi.close()
     }

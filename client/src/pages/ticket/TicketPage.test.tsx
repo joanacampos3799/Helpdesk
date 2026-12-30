@@ -384,6 +384,26 @@ describe('TicketPage', () => {
   })
 })
 
+test('shows the "Summarize" button below the message and above the replies, for agents and the admin', () => {
+  for (const user of [testAdmin, agent]) {
+    const { unmount } = renderTicketPage({ user })
+    const button = screen.getByRole('button', { name: 'Summarize' })
+    const replies = screen.getByRole('region', { name: 'Replies' })
+    expect(
+      messageSection().compareDocumentPosition(button) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      button.compareDocumentPosition(replies) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      within(messageSection()).queryByRole('button', { name: 'Summarize' }),
+    ).toBeNull()
+    unmount()
+  }
+})
+
 describe('replies', () => {
   const replies: TicketReply[] = [
     {

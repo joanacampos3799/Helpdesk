@@ -302,6 +302,71 @@ describe('ticketAction (polish)', () => {
   })
 })
 
+describe('ticketAction (summarize)', () => {
+  test('posts to the summary endpoint and returns the summary, refetching nothing', async () => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { summary: 'Lena cannot upload.' } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    expect(await runReplyAction({ intent: 'summarize' })).toEqual({
+      ok: true,
+      summary: 'Lena cannot upload.',
+    })
+    expect(post.mock.calls).toEqual([[`/tickets/${ticket.id}/summary`]])
+    expect(invalidate).not.toHaveBeenCalled()
+  })
+
+  test("returns the API's message for a missing ticket or when the AI fails or is unavailable", async () => {
+    for (const [status, error] of [
+      [404, 'Ticket not found.'],
+      [502, 'Could not summarize the ticket. Try again.'],
+      [503, 'Summaries are not available right now.'],
+    ] as const) {
+      vi.spyOn(api, 'post').mockRejectedValueOnce(
+        new AxiosError('Failed', String(status), undefined, undefined, {
+          status,
+          data: { error },
+        } as AxiosResponse),
+      )
+      expect(await runReplyAction({ intent: 'summarize' })).toEqual({
+        ok: false,
+        error,
+      })
+    }
+  })
+
+  test('sends a signed-out user to the login page, back to the ticket after', async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Unauthorized', '401', undefined, undefined, {
+        status: 401,
+        data: { error: 'Not authenticated' },
+      } as AxiosResponse),
+    )
+
+    const thrown = await runReplyAction({ intent: 'summarize' })
+      .then(() => null)
+      .catch((error: unknown) => error)
+    expect(thrown).toBeInstanceOf(Response)
+    expect((thrown as Response).headers.get('Location')).toBe(
+      `/login?redirectTo=${encodeURIComponent(`/tickets/${ticket.id}`)}`,
+    )
+  })
+
+  test('other failures go to the error page', async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Server Error', '500', undefined, undefined, {
+        status: 500,
+        data: { error: 'Internal server error' },
+      } as AxiosResponse),
+    )
+
+    await expect(runReplyAction({ intent: 'summarize' })).rejects.toThrow(
+      'Internal server error',
+    )
+  })
+})
+
 test('ticketAction refuses other methods with 405', async () => {
   const result = ticketAction({
     request: new Request(`http://localhost/tickets/${ticket.id}`, {

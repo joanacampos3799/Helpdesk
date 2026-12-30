@@ -336,6 +336,18 @@ export interface PolishContext {
   agentName: string
 }
 
+/** Most characters an AI summary of a ticket may have. */
+export const SUMMARY_MAX_LENGTH = 2_000
+
+/**
+ * POST /api/tickets/:id/summary: an AI summary of the ticket and its
+ * replies, made anew on every request. Nothing is saved.
+ */
+export interface TicketSummaryResponse {
+  /** Plain text. */
+  summary: string
+}
+
 /** Longest sender display name of an inbound email, in characters. */
 export const EMAIL_FROM_NAME_MAX_LENGTH = 200
 

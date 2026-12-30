@@ -4,7 +4,7 @@ import { toNodeHandler } from 'better-auth/node'
 import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
-import type { ReplyPolisher } from './ai.ts'
+import type { ReplyPolisher, TicketSummarizer } from './ai.ts'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
@@ -38,6 +38,12 @@ export interface AppDependencies {
    * endpoint answers 503.
    */
   polishReply?: ReplyPolisher
+  /**
+   * Summarises a ticket and its replies with AI (POST
+   * /api/tickets/:id/summary). Unset (no OPENAI_API_KEY): that endpoint
+   * answers 503.
+   */
+  summarizeTicket?: TicketSummarizer
 }
 
 export function createApp({
@@ -47,6 +53,7 @@ export function createApp({
   trustProxy = false,
   webhookSecret,
   polishReply,
+  summarizeTicket,
 }: AppDependencies) {
   const app = express()
   app.set('trust proxy', trustProxy)
@@ -120,8 +127,9 @@ export function createApp({
     '/api/tickets/:id/replies',
     createRepliesRouter(db, requireAuth, polishReply),
   )
-  // GET /api/tickets; GET, PATCH /api/tickets/:id
-  app.use('/api/tickets', createTicketsRouter(db, requireAuth))
+  // GET /api/tickets; GET, PATCH /api/tickets/:id;
+  // POST /api/tickets/:id/summary
+  app.use('/api/tickets', createTicketsRouter(db, requireAuth, summarizeTicket))
 
   // Unknown API routes return JSON instead of Express's default HTML page.
   app.use('/api', (_req, res) => {

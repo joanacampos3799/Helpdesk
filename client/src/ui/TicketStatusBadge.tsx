@@ -1,4 +1,5 @@
 import { TicketStatus, ticketStatusLabels } from '@helpdesk/shared'
+import type { AgentTicketStatus } from '@helpdesk/shared'
 import { Badge } from '@/ui/badge'
 
 const variants = {
@@ -8,6 +9,6 @@ const variants = {
 } as const
 
 /** A ticket's status as a badge: Open stands out, Closed is muted. */
-export function TicketStatusBadge({ status }: { status: TicketStatus }) {
+export function TicketStatusBadge({ status }: { status: AgentTicketStatus }) {
   return <Badge variant={variants[status]}>{ticketStatusLabels[status]}</Badge>
 }

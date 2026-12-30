@@ -12,6 +12,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import {
+  AI_AGENT_ID,
   REPLY_MAX_LENGTH,
   Role,
   SenderType,
@@ -31,12 +32,14 @@ import type {
   TicketSummaryResponse,
 } from '@helpdesk/shared'
 import type { ReplyPolisher, TicketSummarizer } from './ai.ts'
+import { ensureAiAgent } from './ai-agent.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import type { Prisma } from './generated/prisma/client.ts'
 import { POLISH_FAILED, POLISH_UNAVAILABLE } from './replies-router.ts'
 import { SUMMARY_FAILED, SUMMARY_UNAVAILABLE } from './tickets-router.ts'
 import { resetTestDb, testDb } from './test/db.ts'
+import { TICKET_NOT_FOUND } from './tickets.ts'
 import { createCredentialUser, deleteUser } from './users.ts'
 
 const auth = createAuth({
@@ -172,6 +175,49 @@ describe('without a session', () => {
   })
 })
 
+describe('a ticket the AI has (new or processing)', () => {
+  test('answers 404 on every ticket route and changes nothing', async () => {
+    for (const role of [Role.Agent, Role.Admin]) {
+      await resetTestDb()
+      const { cookie, id: userId } = await signedIn(`${role}@example.com`, role)
+      for (const status of [TicketStatus.New, TicketStatus.Processing]) {
+        const { id } = await ticket({ status })
+        const post = (path: string, body?: unknown) =>
+          fetch(`${baseUrl}/api/tickets/${id}${path}`, {
+            method: 'POST',
+            headers: { cookie, 'content-type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          })
+        for (const res of [
+          await get(`/api/tickets/${id}`, cookie),
+          // Nobody can pick it up, change it or answer it.
+          await patch(`/api/tickets/${id}`, cookie, { assignedToId: userId }),
+          await patch(`/api/tickets/${id}`, cookie, {
+            status: TicketStatus.Open,
+          }),
+          await patch(`/api/tickets/${id}`, cookie, {
+            category: TicketCategory.RefundRequest,
+          }),
+          await post('/replies', { body: 'Hello' }),
+          await post('/replies/polish', { body: 'Hello' }),
+          await post('/summary'),
+        ]) {
+          expect(res.status, `${role} ${status} ${res.url}`).toBe(404)
+          expect((await res.json()) as ApiError).toEqual({
+            error: TICKET_NOT_FOUND,
+          })
+        }
+        const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+        expect(saved.status).toBe(status)
+        expect(saved.assignedToId).toBeNull()
+      }
+    }
+    expect(await testDb.ticketReply.count()).toBe(0)
+    expect(polishCalls).toHaveLength(0)
+    expect(summaryCalls).toHaveLength(0)
+  })
+})
+
 describe('GET /api/tickets', () => {
   test('agents and the admin see the tickets, newest first by default', async () => {
     const agent = await signedIn('agent@example.com')
@@ -181,6 +227,26 @@ describe('GET /api/tickets', () => {
 
     expect(await subjects('', agent.cookie)).toEqual(['Newer', 'Older'])
     expect(await subjects('', admin.cookie)).toEqual(['Newer', 'Older'])
+  })
+
+  test('leaves out new and processing tickets: the AI has them', async () => {
+    const agent = await signedIn('agent@example.com')
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    await ticket({ subject: 'Open ticket' })
+    await ticket({ subject: 'Resolved by AI', status: TicketStatus.Resolved })
+    await ticket({ subject: 'AI waiting', status: TicketStatus.New })
+    await ticket({ subject: 'AI answering', status: TicketStatus.Processing })
+
+    for (const { cookie } of [agent, admin]) {
+      const body = await list('', cookie)
+      expect(body.tickets.map((t) => t.subject)).toEqual([
+        'Resolved by AI',
+        'Open ticket',
+      ])
+      expect(body.total).toBe(2)
+      expect(await subjects('?q=AI', cookie)).toEqual(['Resolved by AI'])
+      expect(await subjects('?assignee=unassigned', cookie)).toHaveLength(2)
+    }
   })
 
   test('returns the list fields, with the assignee name but not their email', async () => {
@@ -397,6 +463,9 @@ describe('GET /api/tickets', () => {
     const { cookie } = await signedIn('agent@example.com')
     for (const query of [
       '?status=pending',
+      // The AI's statuses are never listed, so they can't be filtered by.
+      '?status=new',
+      '?status=processing',
       '?category=billing',
       '?sort=password',
       '?order=up',
@@ -552,6 +621,101 @@ describe('PATCH /api/tickets/:id', () => {
     expect(saved.status).toBe(TicketStatus.Resolved)
   })
 
+  test('records when a ticket is first resolved or closed, and clears it on reopening', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    const resolvedAt = async () =>
+      (await testDb.ticket.findUniqueOrThrow({ where: { id } })).resolvedAt
+
+    expect(await resolvedAt()).toBeNull()
+    await patch(`/api/tickets/${id}`, cookie, { status: TicketStatus.Resolved })
+    const first = await resolvedAt()
+    expect(first).toBeInstanceOf(Date)
+
+    // Closing a resolved ticket keeps the time it was resolved.
+    await patch(`/api/tickets/${id}`, cookie, { status: TicketStatus.Closed })
+    expect(await resolvedAt()).toEqual(first)
+
+    await patch(`/api/tickets/${id}`, cookie, { status: TicketStatus.Open })
+    expect(await resolvedAt()).toBeNull()
+
+    // Closing an open ticket counts as resolving it.
+    await patch(`/api/tickets/${id}`, cookie, { status: TicketStatus.Closed })
+    expect(await resolvedAt()).toBeInstanceOf(Date)
+
+    // Changes that leave the status alone keep it.
+    const closed = await resolvedAt()
+    await patch(`/api/tickets/${id}`, cookie, {
+      category: TicketCategory.RefundRequest,
+    })
+    expect(await resolvedAt()).toEqual(closed)
+  })
+
+  test('nobody can assign a ticket to the AI agent', async () => {
+    await ensureAiAgent(testDb)
+    for (const role of [Role.Admin, Role.Agent]) {
+      const { cookie } = await signedIn(`${role}-ai@example.com`, role)
+      const { id } = await ticket()
+      const res = await patch(`/api/tickets/${id}`, cookie, {
+        assignedToId: AI_AGENT_ID,
+      })
+      expect(res.status).toBe(role === Role.Admin ? 400 : 403)
+      expect(
+        (await testDb.ticket.findUniqueOrThrow({ where: { id } })).assignedToId,
+      ).toBeNull()
+    }
+  })
+
+  test('an agent can take a ticket the AI agent holds', async () => {
+    await ensureAiAgent(testDb)
+    const agent = await signedIn('agent@example.com', Role.Agent, 'Ana')
+    const { id } = await ticket({
+      status: TicketStatus.Resolved,
+      assignedToId: AI_AGENT_ID,
+    })
+    const res = await patch(`/api/tickets/${id}`, agent.cookie, {
+      assignedToId: agent.id,
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as TicketResponse).ticket.assignedTo).toEqual({
+      id: agent.id,
+      name: 'Ana',
+    })
+  })
+
+  test('reopening a ticket the AI resolved unassigns the AI agent', async () => {
+    await ensureAiAgent(testDb)
+    const admin = await signedIn('admin@example.com', Role.Admin)
+    const agent = await signedIn('agent@example.com')
+    const aiTicket = () =>
+      ticket({ status: TicketStatus.Resolved, assignedToId: AI_AGENT_ID })
+    const assignee = async (id: number) =>
+      (await testDb.ticket.findUniqueOrThrow({ where: { id } })).assignedToId
+
+    const reopened = await aiTicket()
+    let res = await patch(`/api/tickets/${reopened.id}`, agent.cookie, {
+      status: TicketStatus.Open,
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as TicketResponse).ticket.assignedTo).toBeNull()
+
+    // Reopened and assigned in one change: the new assignee wins.
+    const handedOn = await aiTicket()
+    res = await patch(`/api/tickets/${handedOn.id}`, admin.cookie, {
+      status: TicketStatus.Open,
+      assignedToId: agent.id,
+    })
+    expect(res.status).toBe(200)
+    expect(await assignee(handedOn.id)).toBe(agent.id)
+
+    // Closing it keeps the AI agent.
+    const closed = await aiTicket()
+    await patch(`/api/tickets/${closed.id}`, agent.cookie, {
+      status: TicketStatus.Closed,
+    })
+    expect(await assignee(closed.id)).toBe(AI_AGENT_ID)
+  })
+
   test('an agent can take an unassigned ticket and give it back', async () => {
     const agent = await signedIn('agent@example.com', Role.Agent, 'Ana')
     const { id } = await ticket()
@@ -671,6 +835,9 @@ describe('PATCH /api/tickets/:id', () => {
     for (const body of [
       {},
       { status: 'pending' },
+      // The AI's statuses can't be set by hand.
+      { status: TicketStatus.New },
+      { status: TicketStatus.Processing },
       { category: 'billing' },
       { assignedToId: '' },
       { assignedToId: 42 },

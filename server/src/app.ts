@@ -5,10 +5,12 @@ import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
 import type { ReplyPolisher, TicketSummarizer } from './ai.ts'
+import type { QueueTicketAutoResolve } from './auto-resolve.ts'
 import type { QueueTicketClassification } from './classification.ts'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
+import { createDashboardRouter } from './dashboard-router.ts'
 import { createInboundEmailRouter } from './inbound-email-router.ts'
 import { createRepliesRouter } from './replies-router.ts'
 import { createRequireAuth } from './require-auth.ts'
@@ -51,6 +53,13 @@ export interface AppDependencies {
    * default category.
    */
   queueClassification?: QueueTicketClassification
+  /**
+   * Queues a new ticket from the inbound email webhook for the AI to answer
+   * from the knowledge base; the ticket is left out of the ticket list until
+   * then. Unset (no OPENAI_API_KEY or no knowledge base): new tickets go
+   * straight to the agents.
+   */
+  queueAutoResolve?: QueueTicketAutoResolve
 }
 
 export function createApp({
@@ -62,6 +71,7 @@ export function createApp({
   polishReply,
   summarizeTicket,
   queueClassification,
+  queueAutoResolve,
 }: AppDependencies) {
   const app = express()
   app.set('trust proxy', trustProxy)
@@ -85,11 +95,10 @@ export function createApp({
   // secret before reading the body, and parses with a larger size limit.
   app.use(
     '/api/inbound-email',
-    createInboundEmailRouter(
-      db,
-      createRequireWebhookSecret(webhookSecret),
+    createInboundEmailRouter(db, createRequireWebhookSecret(webhookSecret), {
       queueClassification,
-    ),
+      queueAutoResolve,
+    }),
   )
 
   app.use(express.json())
@@ -142,6 +151,9 @@ export function createApp({
   // GET /api/tickets; GET, PATCH /api/tickets/:id;
   // POST /api/tickets/:id/summary
   app.use('/api/tickets', createTicketsRouter(db, requireAuth, summarizeTicket))
+
+  // GET /api/dashboard: ticket figures, for every signed-in user.
+  app.use('/api/dashboard', createDashboardRouter(db, requireAuth))
 
   // Unknown API routes return JSON instead of Express's default HTML page.
   app.use('/api', (_req, res) => {

@@ -24,6 +24,8 @@ Build a ticket management system that uses AI to automatically classify, respond
 
 Each ticket has exactly one status:
 
+- **New**: received by email, waiting for the AI to try to answer it from the knowledge base (not shown in the ticket list)
+- **Processing**: the AI is trying to answer it (not shown in the ticket list); it then becomes Resolved, or Open if the AI can't answer it
 - **Open**: the ticket has been received and needs work
 - **Resolved**: a solution or answer has been provided
 - **Closed**: the ticket is finished and needs no further action

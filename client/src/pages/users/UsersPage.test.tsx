@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
-import { Role } from '@helpdesk/shared'
+import { AI_AGENT_ID, Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
 import { usersQuery } from '@/pages/users/queries/users'
 import { renderWithQuery } from '@/test/render'
@@ -104,6 +104,21 @@ describe('UsersPage', () => {
     expect(
       within(adminRow!).queryByRole('button', { name: /delete/i }),
     ).not.toBeInTheDocument()
+  })
+
+  test('the AI agent is listed but has no edit or delete button', () => {
+    const ai: UserListItem = {
+      id: AI_AGENT_ID,
+      name: 'AI',
+      email: 'ai@helpdesk.invalid',
+      role: Role.Agent,
+      createdAt: '2026-12-30T09:00:00.000Z',
+    }
+    renderUsersPage({ users: [ai, admin, agent] })
+
+    const [aiRow] = bodyRows()
+    expect(aiRow).toHaveTextContent('AI')
+    expect(within(aiRow!).queryByRole('button')).not.toBeInTheDocument()
   })
 
   test("a row's delete button asks to confirm deleting that user", async () => {

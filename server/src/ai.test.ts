@@ -1,15 +1,24 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { MockLanguageModelV4 } from 'ai/test'
-import { SenderType, TicketCategory, TicketStatus } from '@helpdesk/shared'
+import {
+  REPLY_MAX_LENGTH,
+  SenderType,
+  TicketCategory,
+  TicketStatus,
+} from '@helpdesk/shared'
 import type { TicketDetail } from '@helpdesk/shared'
 import {
+  AI_SIGNATURE,
   createOpenAIReplyPolisher,
   createOpenAITicketClassifier,
+  createOpenAITicketResolver,
   createOpenAITicketSummarizer,
   createReplyPolisher,
   createTicketClassifier,
+  createTicketResolver,
   createTicketSummarizer,
   POLISH_MODEL_ID,
+  SIGN_OFF,
   signReply,
 } from './ai.ts'
 
@@ -331,5 +340,73 @@ describe('createOpenAITicketClassifier', () => {
 
   test('is a classifier with a key', () => {
     expect(createOpenAITicketClassifier('sk-test')).toBeFunction()
+  })
+})
+
+describe('createTicketResolver', () => {
+  const knowledgeBase =
+    '## Passwords\nClick **Forgot Password** on the login page.'
+  const email = {
+    subject: 'Forgot my password',
+    body: 'How do I reset it?',
+    senderName: 'Sam',
+  }
+  const answer = (resolved: boolean, reply: string) =>
+    mockModel(JSON.stringify({ resolved, reply }))
+
+  test('answers the reply, signed, when the model resolved the ticket', async () => {
+    const model = answer(true, '  Hi Sam, click Forgot Password.  ')
+    expect(await createTicketResolver(model, knowledgeBase)(email)).toBe(
+      `Hi Sam, click Forgot Password.\n\n${SIGN_OFF}\n${AI_SIGNATURE}`,
+    )
+  })
+
+  test('answers null when the model hands the ticket to an agent', async () => {
+    const model = answer(false, '')
+    expect(await createTicketResolver(model, knowledgeBase)(email)).toBeNull()
+  })
+
+  test('answers null for an empty or too long reply', async () => {
+    for (const reply of ['   ', 'x'.repeat(REPLY_MAX_LENGTH)]) {
+      const model = answer(true, reply)
+      expect(await createTicketResolver(model, knowledgeBase)(email)).toBeNull()
+    }
+  })
+
+  test('sends the knowledge base and the email, cut like the other prompts', async () => {
+    const model = answer(false, '')
+    await createTicketResolver(
+      model,
+      knowledgeBase,
+    )({
+      ...email,
+      body: 'How do I reset it?' + 'x'.repeat(5_000) + 'END',
+    })
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt)
+    expect(prompt).toContain('<knowledge_base>')
+    expect(prompt).toContain('Click **Forgot Password** on the login page.')
+    expect(prompt).toContain('<student_name>Sam</student_name>')
+    expect(prompt).toContain('<subject>Forgot my password</subject>')
+    expect(prompt).not.toContain('END')
+  })
+
+  test('rejects an answer that does not match the schema', async () => {
+    const model = mockModel(JSON.stringify({ resolved: 'yes' }))
+    await expect(
+      createTicketResolver(model, knowledgeBase)(email),
+    ).rejects.toThrow()
+  })
+})
+
+describe('createOpenAITicketResolver', () => {
+  test('is undefined without an API key or a knowledge base', () => {
+    expect(createOpenAITicketResolver(undefined, 'kb')).toBeUndefined()
+    expect(createOpenAITicketResolver('', 'kb')).toBeUndefined()
+    expect(createOpenAITicketResolver('sk-test', undefined)).toBeUndefined()
+    expect(createOpenAITicketResolver('sk-test', '  \n')).toBeUndefined()
+  })
+
+  test('is a resolver with both', () => {
+    expect(createOpenAITicketResolver('sk-test', 'kb')).toBeFunction()
   })
 })

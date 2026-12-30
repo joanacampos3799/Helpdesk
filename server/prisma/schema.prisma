@@ -116,6 +116,10 @@ model Ticket {
   assignedTo   User?           @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
+  // When the ticket was resolved or closed (by an agent, or by the AI's
+  // reply); null while it isn't, and cleared when it is reopened. The
+  // dashboard's average resolution time runs from createdAt to this.
+  resolvedAt   DateTime?
   replies      TicketReply[]
 
   @@index([status])
@@ -144,13 +148,21 @@ model TicketReply {
   @@map("ticket_reply")
 }
 
-// Who wrote a ticket reply: staff in the app, or the student by email.
+// Who wrote a ticket reply: staff in the app, the student by email, or the AI
+// when it resolved a new ticket from the knowledge base.
 enum SenderType {
   agent
   student
+  ai
 }
 
+// `new` and `processing` belong to the AI (see src/auto-resolve.ts): a ticket
+// from email starts `new` when the AI will try to answer it, is `processing`
+// while it does, then becomes `resolved` (answered) or `open` (for an agent).
+// Tickets in either are left out of the ticket list.
 enum TicketStatus {
+  new
+  processing
   open
   resolved
   closed

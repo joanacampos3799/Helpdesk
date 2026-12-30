@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ActionFunctionArgs } from 'react-router'
 import {
+  AI_AGENT_ID,
   Role,
   SenderType,
   TicketCategory,
@@ -54,7 +55,17 @@ const staff: UserListItem[] = [
     role: Role.Agent,
     createdAt: '2026-10-02T09:00:00.000Z',
   },
+  {
+    id: AI_AGENT_ID,
+    name: 'AI',
+    email: 'ai@helpdesk.invalid',
+    role: Role.Agent,
+    createdAt: '2026-10-03T09:00:00.000Z',
+  },
 ]
+
+/** Assigned to the AI agent (as an auto-resolved ticket is). */
+const aiAssignee = { id: AI_AGENT_ID, name: 'AI' }
 
 /**
  * TicketPage for `data`, in the cache as ticketLoader leaves it. The admin's
@@ -304,6 +315,24 @@ describe('TicketPage', () => {
       ).not.toBeInTheDocument()
     })
 
+    test('a ticket the AI agent holds shows "AI" and offers "Assign to me"', async () => {
+      const user = userEvent.setup()
+      const { action, sent } = recordingAction()
+      renderTicketPage({
+        user: agent,
+        action,
+        data: { ...ticket, assignedTo: aiAssignee },
+      })
+      expect(screen.getByText('AI')).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Unassign' }),
+      ).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Assign to me' }))
+      await waitFor(() => expect(sent).toHaveLength(1))
+      expect(sent[0]!.fields).toEqual({ assignedToId: agent.id })
+    })
+
     test('"Assign to me" sends their id to the action', async () => {
       const user = userEvent.setup()
       const { action, sent } = recordingAction()
@@ -319,7 +348,14 @@ describe('TicketPage', () => {
   })
 
   describe('as the admin', () => {
-    test('picks the assignee from the agents only; unassigned is empty', () => {
+    test('a ticket the AI agent holds shows "AI" selected, but AI is offered only then', () => {
+      renderTicketPage({ data: { ...ticket, assignedTo: aiAssignee } })
+      const assignee = screen.getByRole('combobox', { name: 'Assigned to' })
+      expect(assignee).toHaveValue(AI_AGENT_ID)
+      expect(assignee).toHaveDisplayValue('AI')
+    })
+
+    test('picks the assignee from the agents only (not the AI); unassigned is empty', () => {
       renderTicketPage()
       const assignee = screen.getByRole('combobox', { name: 'Assigned to' })
       expect(assignee).toHaveValue('')

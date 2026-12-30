@@ -1,14 +1,18 @@
 import { useEffect, useId, useState } from 'react'
 import { SearchIcon } from 'lucide-react'
 import {
+  AGENT_TICKET_STATUSES,
   AssigneeFilter,
   TicketCategory,
-  TicketStatus,
   UNCATEGORIZED,
   ticketCategoryLabels,
   ticketStatusLabels,
 } from '@helpdesk/shared'
-import type { TicketAssignee, TicketListQuery } from '@helpdesk/shared'
+import type {
+  AgentTicketStatus,
+  TicketAssignee,
+  TicketListQuery,
+} from '@helpdesk/shared'
 import { Input } from '@/ui/input'
 import { Label } from '@/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/ui/native-select'
@@ -55,12 +59,13 @@ export function TicketFilters({
           value={values.status ?? ''}
           onChange={(event) =>
             onChange({
-              status: (event.target.value || undefined) as TicketStatus,
+              status: (event.target.value || undefined) as
+                AgentTicketStatus | undefined,
             })
           }
         >
           <NativeSelectOption value="">Any status</NativeSelectOption>
-          {Object.values(TicketStatus).map((status) => (
+          {AGENT_TICKET_STATUSES.map((status) => (
             <NativeSelectOption key={status} value={status}>
               {ticketStatusLabels[status]}
             </NativeSelectOption>

@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { useFetcher } from 'react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
-import { Role } from '@helpdesk/shared'
+import { AI_AGENT_ID, Role } from '@helpdesk/shared'
 import type { TicketDetail } from '@helpdesk/shared'
 import { Button } from '@/ui/button'
 import { Label } from '@/ui/label'
@@ -14,8 +14,8 @@ import { usersQuery } from '@/pages/users/queries/users'
 /**
  * "Assigned to" for a ticket. A change is sent at once to the page's action
  * (`ticketAction`) and shown while it saves. Agents can only take an
- * unassigned ticket or give back their own; the admin assigns any agent (the API
- * enforces the same rules).
+ * unassigned ticket (or one the AI agent holds) or give back their own; the
+ * admin assigns any agent but the AI (the API enforces the same rules).
  */
 export function TicketAssignee({ ticket }: { ticket: TicketDetail }) {
   const id = useId()
@@ -47,9 +47,16 @@ export function TicketAssignee({ ticket }: { ticket: TicketDetail }) {
         <>
           <span className="text-sm leading-none font-medium">Assigned to</span>
           <div className="flex min-h-8 items-center justify-between gap-3 text-sm">
-            {assignedToId === '' ? (
+            {assignedToId === '' || assignedToId === AI_AGENT_ID ? (
+              // A ticket the AI agent holds can be taken like an unassigned one.
               <>
-                <span className="text-muted-foreground">Unassigned</span>
+                <span
+                  className={
+                    assignedToId === '' ? 'text-muted-foreground' : undefined
+                  }
+                >
+                  {assignedToId === '' ? 'Unassigned' : ticket.assignedTo?.name}
+                </span>
                 <Button
                   size="sm"
                   disabled={saving}
@@ -100,8 +107,11 @@ function AdminAssignee({
   const {
     data: { users },
   } = useSuspenseQuery(usersQuery)
-  // Only agents handle tickets (the API refuses the admin as assignee).
-  const agents = users.filter((user) => user.role !== Role.Admin)
+  // Only agents handle tickets (the API refuses the admin as assignee, and
+  // the AI agent, which only the auto-resolve flow assigns).
+  const agents = users.filter(
+    (user) => user.role !== Role.Admin && user.id !== AI_AGENT_ID,
+  )
   // Keep the current assignee selectable if they are no longer an option
   // (deleted, or assigned before only agents could be).
   const current = ticket.assignedTo

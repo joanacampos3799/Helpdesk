@@ -53,6 +53,23 @@ function studentArticle() {
 }
 
 describe('TicketReplies', () => {
+  test('labels a reply the AI wrote from the knowledge base', () => {
+    const aiReply: TicketReply = {
+      id: 3,
+      senderType: SenderType.Ai,
+      body: 'Click Forgot Password on the login page.',
+      bodyHtml: null,
+      createdAt: '2026-12-20T13:14:00.000Z',
+    }
+    renderReplies([aiReply])
+    const article = screen.getByRole('article', { name: 'AI reply' })
+    expect(within(article).getByText('AI')).toBeInTheDocument()
+    expect(article).toHaveTextContent(
+      'Click Forgot Password on the login page.',
+    )
+    expect(screen.queryByRole('article', { name: 'Agent reply' })).toBeNull()
+  })
+
   test('offers the formatted view only for a reply with HTML', () => {
     renderReplies()
     const agent = screen.getByRole('article', { name: 'Agent reply' })

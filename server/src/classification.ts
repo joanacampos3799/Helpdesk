@@ -1,4 +1,3 @@
-import { PgBoss } from 'pg-boss'
 import type { TicketCategory } from '@helpdesk/shared'
 import type { TicketClassifier } from './ai.ts'
 import type { Db } from './prisma.ts'
@@ -43,60 +42,4 @@ export async function classifyTicket(
     data: { category },
   })
   return count > 0 ? category : null
-}
-
-export interface ClassificationJobs {
-  /** Queues a ticket; the worker classifies it in the background. */
-  queue: QueueTicketClassification
-  /** Stops the worker (waiting for a running job) and closes the connection. */
-  stop: () => Promise<void>
-}
-
-/**
- * Starts pg-boss on `connectionString` (it keeps its job tables in its own
- * `pgboss` schema, outside Prisma's), creates the queues and runs the worker
- * in this process. A failed job is retried 3 times with exponential backoff
- * (30 s, 1 min, 2 min, roughly), then moved to `CLASSIFY_TICKET_FAILED_QUEUE`.
- */
-export async function startClassificationJobs({
-  connectionString,
-  db,
-  classify,
-}: {
-  connectionString: string
-  db: Db
-  classify: TicketClassifier
-}): Promise<ClassificationJobs> {
-  const boss = new PgBoss(connectionString)
-  boss.on('error', (err) => console.error('pg-boss error', err))
-  await boss.start()
-
-  await boss.createQueue(CLASSIFY_TICKET_FAILED_QUEUE)
-  await boss.createQueue(CLASSIFY_TICKET_QUEUE, {
-    retryLimit: 3,
-    retryDelay: 30,
-    retryBackoff: true,
-    // Longer than the AI call's own timeout (30 s).
-    expireInSeconds: 120,
-    deadLetter: CLASSIFY_TICKET_FAILED_QUEUE,
-  })
-
-  await boss.work<ClassifyTicketJob>(CLASSIFY_TICKET_QUEUE, async ([job]) => {
-    const { ticketId } = job!.data
-    try {
-      const category = await classifyTicket(db, classify, ticketId)
-      if (category) console.log(`Ticket #${ticketId} classified: ${category}`)
-    } catch (err) {
-      console.error(`Ticket #${ticketId}: classification failed`, err)
-      throw err
-    }
-  })
-
-  return {
-    queue: async (ticketId) => {
-      const data: ClassifyTicketJob = { ticketId }
-      await boss.send(CLASSIFY_TICKET_QUEUE, data)
-    },
-    stop: () => boss.stop(),
-  }
 }

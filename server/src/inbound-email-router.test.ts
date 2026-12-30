@@ -12,14 +12,17 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import {
+  AI_AGENT_ID,
   EMAIL_HTML_MAX_LENGTH,
   Role,
   TicketCategory,
   TicketStatus,
 } from '@helpdesk/shared'
 import type { ApiError, InboundEmailResponse } from '@helpdesk/shared'
+import { ensureAiAgent } from './ai-agent.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
+import type { QueueTicketAutoResolve } from './auto-resolve.ts'
 import type { QueueTicketClassification } from './classification.ts'
 import { createRequireWebhookSecret } from './require-webhook-secret.ts'
 import { resetTestDb, testDb } from './test/db.ts'
@@ -46,11 +49,13 @@ const servers: Server[] = []
 
 /**
  * Starts the app and returns its base URL; `null`: no webhook secret set.
- * `queueClassification`: the background classification queue (unset: none).
+ * `queueClassification` / `queueAutoResolve`: the background AI queues
+ * (unset: none).
  */
 async function start(
   webhookSecret: string | null = secret,
   queueClassification?: QueueTicketClassification,
+  queueAutoResolve?: QueueTicketAutoResolve,
 ) {
   const server = await new Promise<Server>((resolve) => {
     const s = createApp({
@@ -59,6 +64,7 @@ async function start(
       db: testDb,
       webhookSecret: webhookSecret ?? undefined,
       queueClassification,
+      queueAutoResolve,
     }).listen(0, () => resolve(s))
   })
   servers.push(server)
@@ -143,6 +149,67 @@ describe('POST /api/inbound-email', () => {
       const res = await post(baseUrl, email)
       expect(res.status).toBe(201)
       expect(await testDb.ticket.count()).toBe(1)
+      expect(error).toHaveBeenCalled()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test('without an auto-resolve queue, the ticket starts open and unassigned', async () => {
+    await ensureAiAgent(testDb)
+    const baseUrl = await start()
+    await post(baseUrl, email)
+    expect(await testDb.ticket.findFirstOrThrow()).toMatchObject({
+      status: TicketStatus.Open,
+      assignedToId: null,
+    })
+  })
+
+  test('with an auto-resolve queue, the ticket starts new, assigned to the AI agent, and is queued', async () => {
+    await ensureAiAgent(testDb)
+    const queued: number[] = []
+    const baseUrl = await start(secret, undefined, async (id) => {
+      queued.push(id)
+    })
+    const res = await post(baseUrl, email)
+    expect(res.status).toBe(201)
+    const { ticket } = (await res.json()) as InboundEmailResponse
+
+    expect(queued).toEqual([ticket.id])
+    const saved = await testDb.ticket.findUniqueOrThrow({
+      where: { id: ticket.id },
+    })
+    expect(saved.status).toBe(TicketStatus.New)
+    expect(saved.assignedToId).toBe(AI_AGENT_ID)
+  })
+
+  test('without a seeded (or with a deleted) AI agent, the ticket the AI works on is unassigned', async () => {
+    const baseUrl = await start(secret, undefined, async () => {})
+    await post(baseUrl, email)
+    expect((await testDb.ticket.findFirstOrThrow()).assignedToId).toBeNull()
+
+    await ensureAiAgent(testDb)
+    await testDb.user.update({
+      where: { id: AI_AGENT_ID },
+      data: { deletedAt: new Date() },
+    })
+    await testDb.ticket.deleteMany()
+    await post(baseUrl, email)
+    expect((await testDb.ticket.findFirstOrThrow()).assignedToId).toBeNull()
+  })
+
+  test('opens and unassigns the ticket when it cannot be queued for auto-resolve', async () => {
+    await ensureAiAgent(testDb)
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const baseUrl = await start(secret, undefined, async () => {
+        throw new Error('queue down')
+      })
+      const res = await post(baseUrl, email)
+      expect(res.status).toBe(201)
+      const saved = await testDb.ticket.findFirstOrThrow()
+      expect(saved.status).toBe(TicketStatus.Open)
+      expect(saved.assignedToId).toBeNull()
       expect(error).toHaveBeenCalled()
     } finally {
       error.mockRestore()

@@ -1,15 +1,17 @@
 import {
+  AGENT_TICKET_STATUSES,
   TicketCategory,
-  TicketStatus,
   ticketStatusLabels,
 } from '@helpdesk/shared'
-import type { TicketDetail } from '@helpdesk/shared'
+import type { AgentTicketStatus, TicketDetail } from '@helpdesk/shared'
 import { categoryLabel } from '@/helpers/format'
 import { TicketAssignee } from '@/pages/ticket/components/TicketAssignee'
 import { TicketFieldSelect } from '@/pages/ticket/components/TicketFieldSelect'
 import { Card, CardContent } from '@/ui/card'
 
-const statusOptions = Object.values(TicketStatus).map((value) => ({
+// Agents set only these; New and Processing are the AI's (the API never
+// returns a ticket in one).
+const statusOptions = AGENT_TICKET_STATUSES.map((value: AgentTicketStatus) => ({
   value,
   label: ticketStatusLabels[value],
 }))

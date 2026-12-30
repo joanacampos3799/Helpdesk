@@ -1,4 +1,4 @@
-import { Role, TicketStatus } from '@helpdesk/shared'
+import { AI_AGENT_ID, Role, TicketStatus } from '@helpdesk/shared'
 import type {
   CreateUserRequest,
   UpdateUserRequest,
@@ -83,7 +83,7 @@ export async function createAgent(
 
 export type UpdateUserResult =
   | { ok: true; user: UserListItem }
-  | { ok: false; reason: 'not-found' | 'email-taken' }
+  | { ok: false; reason: 'not-found' | 'email-taken' | 'ai-agent' }
 
 /**
  * Changes a user's name and email for the admin's "Edit user" form, and their
@@ -101,6 +101,8 @@ export async function updateUser(
   const existing = await ctx.internalAdapter.findUserById(id)
   if (!existing || isDeleted(existing))
     return { ok: false, reason: 'not-found' }
+  // Its id is what marks it; a password would let someone sign in as it.
+  if (id === AI_AGENT_ID) return { ok: false, reason: 'ai-agent' }
 
   const other = await ctx.internalAdapter.findUserByEmail(email)
   if (other && other.user.id !== id) return { ok: false, reason: 'email-taken' }
@@ -140,7 +142,7 @@ export async function updateUser(
 }
 
 export type DeleteUserResult =
-  { ok: true } | { ok: false; reason: 'not-found' | 'admin' }
+  { ok: true } | { ok: false; reason: 'not-found' | 'admin' | 'ai-agent' }
 
 /**
  * Soft-deletes a user for the admin's "Delete user" button. The row stays
@@ -176,6 +178,7 @@ export async function deleteUser(
   if ((user as { role?: string }).role === Role.Admin) {
     return { ok: false, reason: 'admin' }
   }
+  if (id === AI_AGENT_ID) return { ok: false, reason: 'ai-agent' }
 
   await ctx.internalAdapter.updateUser(id, {
     deletedAt: new Date(),

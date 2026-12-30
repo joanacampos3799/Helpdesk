@@ -5,6 +5,7 @@ import { AppLayout } from '@/ui/AppLayout'
 import { PageLoading } from '@/ui/PageLoading'
 import { ProtectedRoute } from '@/ui/ProtectedRoute'
 import { RouteError } from '@/ui/RouteError'
+import { DashboardPage } from '@/pages/dashboard/DashboardPage'
 import { HomePage } from '@/pages/home/HomePage'
 import { LoginPage } from '@/pages/login/LoginPage'
 import { TicketPage } from '@/pages/ticket/TicketPage'
@@ -12,6 +13,7 @@ import { TicketsPage } from '@/pages/tickets/TicketsPage'
 import { UsersPage } from '@/pages/users/UsersPage'
 import type { RouteHandle } from '@/helpers/route-handle'
 import { APP_ROUTE_ID, logoutAction, sessionLoader } from '@/helpers/session'
+import { dashboardLoader } from '@/pages/dashboard/dashboard'
 import { loginAction, loginLoader } from '@/pages/login/login'
 import { ticketAction, ticketLoader } from '@/pages/ticket/ticket'
 import { ticketsLoader } from '@/pages/tickets/tickets'
@@ -41,6 +43,12 @@ export const routes: RouteObject[] = [
             Component: AppLayout,
             children: [
               { index: true, Component: HomePage },
+              // Ticket figures: every signed-in user.
+              {
+                path: '/dashboard',
+                Component: DashboardPage,
+                loader: dashboardLoader,
+              },
               // Tickets: every signed-in user (the API checks who may
               // assign whom).
               {

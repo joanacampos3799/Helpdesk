@@ -12,8 +12,9 @@ import { Separator } from '@/ui/separator'
 
 /**
  * The ticket's reply thread, oldest first, and the form to add a reply. Each
- * reply says whose it is: the student's (named after the ticket's sender) or
- * an agent's, and the two have different backgrounds. A student's reply that
+ * reply says whose it is: the student's (named after the ticket's sender), an
+ * agent's, or the AI's (when it resolved the ticket from the knowledge base);
+ * the student's have a different background. A student's reply that
  * came with an HTML version can be switched to "Formatted", like the message.
  */
 export function TicketReplies({ ticket }: { ticket: TicketDetail }) {
@@ -55,9 +56,16 @@ function Reply({
 }) {
   const [view, setView] = useState<EmailView>('text')
   const student = reply.senderType === SenderType.Student
+  const ai = reply.senderType === SenderType.Ai
   return (
     <article
-      aria-label={student ? `Reply from ${ticket.senderName}` : 'Agent reply'}
+      aria-label={
+        student
+          ? `Reply from ${ticket.senderName}`
+          : ai
+            ? 'AI reply'
+            : 'Agent reply'
+      }
       className={cn(
         'flex flex-col gap-2 rounded-lg border p-4',
         student ? 'bg-muted' : 'bg-card',
@@ -67,7 +75,7 @@ function Reply({
         <span className="flex items-center gap-2">
           {student && <span className="font-medium">{ticket.senderName}</span>}
           <Badge variant={student ? 'outline' : 'secondary'}>
-            {student ? 'Student' : 'Agent'}
+            {student ? 'Student' : ai ? 'AI' : 'Agent'}
           </Badge>
         </span>
         <span className="flex flex-wrap items-center gap-2">

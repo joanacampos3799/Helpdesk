@@ -46,8 +46,11 @@ describe('AppLayout', () => {
     ).not.toHaveAttribute('aria-current')
   })
 
-  test('an agent sees the Tickets link but no Users link', () => {
+  test('an agent sees the Dashboard and Tickets links but no Users link', () => {
     renderWithQuery(AppLayout, { user: agent })
+    expect(
+      within(nav()).getByRole('link', { name: 'Dashboard' }),
+    ).toHaveAttribute('href', '/dashboard')
     expect(
       within(nav()).getByRole('link', { name: 'Tickets' }),
     ).toBeInTheDocument()

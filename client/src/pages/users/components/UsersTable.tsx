@@ -1,4 +1,4 @@
-import { Role } from '@helpdesk/shared'
+import { AI_AGENT_ID, Role } from '@helpdesk/shared'
 import type { UserListItem } from '@helpdesk/shared'
 import { DeleteUserDialog } from '@/pages/users/components/DeleteUserDialog'
 import { EditUserDialog } from '@/pages/users/components/EditUserDialog'
@@ -72,13 +72,16 @@ export function UsersTable({
                   </time>
                 </TableCell>
                 <TableCell>
-                  <div className="flex justify-end gap-1">
-                    <EditUserDialog user={user} />
-                    {/* The one admin can't be deleted. */}
-                    {user.role !== Role.Admin && (
-                      <DeleteUserDialog user={user} />
-                    )}
-                  </div>
+                  {/* The AI agent can't be edited or deleted. */}
+                  {user.id !== AI_AGENT_ID && (
+                    <div className="flex justify-end gap-1">
+                      <EditUserDialog user={user} />
+                      {/* The one admin can't be deleted. */}
+                      {user.role !== Role.Admin && (
+                        <DeleteUserDialog user={user} />
+                      )}
+                    </div>
+                  )}
                 </TableCell>
               </TableRow>
             ))

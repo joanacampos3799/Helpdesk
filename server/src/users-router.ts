@@ -11,9 +11,31 @@ import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
 import { requireRole } from './require-auth.ts'
 import { createAgent, deleteUser, listUsers, updateUser } from './users.ts'
-import { validate } from './validation.ts'
+import type { DeleteUserResult, UpdateUserResult } from './users.ts'
+import { sendError, validate } from './validation.ts'
 
 const EMAIL_TAKEN = 'A user with this email already exists.'
+const USER_NOT_FOUND = 'User not found.'
+
+// 400 rather than 403 for users that can't be changed, so the dialogs show
+// the message.
+const updateErrors: Record<
+  Exclude<UpdateUserResult, { ok: true }>['reason'],
+  [number, string]
+> = {
+  'not-found': [404, USER_NOT_FOUND],
+  'email-taken': [409, EMAIL_TAKEN],
+  'ai-agent': [400, 'The AI agent cannot be edited.'],
+}
+
+const deleteErrors: Record<
+  Exclude<DeleteUserResult, { ok: true }>['reason'],
+  [number, string]
+> = {
+  'not-found': [404, USER_NOT_FOUND],
+  admin: [400, 'The admin cannot be deleted.'],
+  'ai-agent': [400, 'The AI agent cannot be deleted.'],
+}
 
 /**
  * The admin's user-management endpoints, mounted at /api/users by
@@ -62,11 +84,8 @@ export function createUsersRouter(
       keepSessionToken: res.locals.session.token,
     })
     if (!result.ok) {
-      const notFound = result.reason === 'not-found'
-      const body: ApiError = {
-        error: notFound ? 'User not found.' : EMAIL_TAKEN,
-      }
-      res.status(notFound ? 404 : 409).json(body)
+      const [status, error] = updateErrors[result.reason]
+      sendError(res, status, error)
       return
     }
 
@@ -80,11 +99,8 @@ export function createUsersRouter(
   router.delete('/:id', async (req, res) => {
     const result = await deleteUser(auth, db, req.params.id)
     if (!result.ok) {
-      const notFound = result.reason === 'not-found'
-      const body: ApiError = {
-        error: notFound ? 'User not found.' : 'The admin cannot be deleted.',
-      }
-      res.status(notFound ? 404 : 400).json(body)
+      const [status, error] = deleteErrors[result.reason]
+      sendError(res, status, error)
       return
     }
     res.status(204).end()

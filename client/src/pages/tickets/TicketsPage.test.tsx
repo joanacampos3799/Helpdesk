@@ -417,6 +417,19 @@ describe('TicketsPage', () => {
     ).toEqual(['Anyone', 'Me', 'Unassigned'])
   })
 
+  test('the status filter offers only the statuses agents work with', () => {
+    renderTicketsPage({ url: '/tickets', pages: { '': page([resolved]) } })
+    const options = within(
+      screen.getByRole('combobox', { name: 'Status' }),
+    ).getAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Any status',
+      'Open',
+      'Resolved',
+      'Closed',
+    ])
+  })
+
   test('ignores invalid values in the URL instead of failing', () => {
     renderTicketsPage({
       url: '/tickets?status=bogus&page=0&sort=password',

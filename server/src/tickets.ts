@@ -1,10 +1,14 @@
 import {
+  AGENT_TICKET_STATUSES,
+  AI_AGENT_ID,
   AssigneeFilter,
   Role,
   SenderType,
+  TicketStatus,
   UNCATEGORIZED,
 } from '@helpdesk/shared'
 import type {
+  AgentTicketStatus,
   CreateReplyRequest,
   InboundEmail,
   TicketCategory,
@@ -13,7 +17,6 @@ import type {
   TicketListQuery,
   TicketReply,
   TicketsResponse,
-  TicketStatus,
   UpdateTicketRequest,
 } from '@helpdesk/shared'
 import type { Prisma } from './generated/prisma/client.ts'
@@ -46,12 +49,23 @@ const ticketSelect = {
 
 type TicketRow = Prisma.TicketGetPayload<{ select: typeof ticketSelect }>
 
+/**
+ * The tickets agents can see and work on: not while the AI has them (`New`,
+ * `Processing`). Every ticket query here includes it, so such a ticket is
+ * left out of the list and answers 404 everywhere else until the AI opens or
+ * resolves it: nobody can read, assign, change or reply to it before then.
+ */
+const agentTicket = {
+  status: { in: [...AGENT_TICKET_STATUSES] },
+} satisfies Prisma.TicketWhereInput
+
 function toTicketListItem(ticket: TicketRow): TicketListItem {
   return {
     id: ticket.id,
     subject: ticket.subject,
-    // Same values as the Prisma enums (checked in enum-check.ts).
-    status: ticket.status as TicketStatus,
+    // Same values as the Prisma enums (checked in enum-check.ts); only agent
+    // statuses, since every query includes `agentTicket`.
+    status: ticket.status as AgentTicketStatus,
     category: ticket.category as TicketCategory | null,
     senderEmail: ticket.senderEmail,
     senderName: ticket.senderName,
@@ -67,7 +81,7 @@ function ticketWhere(
   query: TicketListQuery,
   user: CurrentUser,
 ): Prisma.TicketWhereInput {
-  const where: Prisma.TicketWhereInput = {}
+  const where: Prisma.TicketWhereInput = { ...agentTicket }
   if (query.status) where.status = query.status
   if (query.category) {
     where.category = query.category === UNCATEGORIZED ? null : query.category
@@ -144,13 +158,16 @@ function toTicketReply(reply: ReplyRow): TicketReply {
   }
 }
 
-/** A ticket with its body and replies (oldest first), or null if there is none. */
+/**
+ * A ticket with its body and replies (oldest first), or null if there is none
+ * or the AI still has it.
+ */
 export async function getTicket(
   db: Db,
   id: number,
 ): Promise<TicketDetail | null> {
   const ticket = await db.ticket.findUnique({
-    where: { id },
+    where: { id, ...agentTicket },
     select: {
       ...ticketSelect,
       body: true,
@@ -174,7 +191,7 @@ export async function getTicket(
 /**
  * Adds a staff reply (`SenderType.Agent`, written in the app by an agent or
  * the admin) to a ticket and marks the ticket as updated. Returns the reply,
- * or null if there is no such ticket. (Student replies will be added by email
+ * or null if there is no such ticket (or the AI still has it). (Student replies will be added by email
  * ingestion, with `SenderType.Student`.)
  */
 export async function createReply(
@@ -185,7 +202,7 @@ export async function createReply(
   return db.$transaction(async (tx) => {
     // Bumps updatedAt (the list sorts by it); none updated = no ticket.
     const { count } = await tx.ticket.updateMany({
-      where: { id: ticketId },
+      where: { id: ticketId, ...agentTicket },
       data: { updatedAt: new Date() },
     })
     if (count === 0) return null
@@ -198,15 +215,26 @@ export async function createReply(
 }
 
 /**
- * Creates a new ticket from an inbound email: open, unassigned, with the
- * default category, or with none when `uncategorized` is set (the AI
- * classifies it afterwards; see `classifyTicket()`). Without a display name
- * the sender's address is used as the name. Returns the new ticket's id.
+ * Creates a new ticket from an inbound email: unassigned, with the default
+ * category, or with none when `uncategorized` is set (the AI classifies it
+ * afterwards; see `classifyTicket()`). Its status is `status`: `Open` by
+ * default, or `New` when the AI will try to answer it first (see
+ * `autoResolveTicket()`). Without a display name the sender's address is used
+ * as the name. Returns the new ticket's id.
  */
 export async function createTicketFromEmail(
   db: Db,
   email: InboundEmail,
-  { uncategorized = false }: { uncategorized?: boolean } = {},
+  {
+    uncategorized = false,
+    status = TicketStatus.Open,
+    assignedToId = null,
+  }: {
+    uncategorized?: boolean
+    status?: TicketStatus.Open | TicketStatus.New
+    /** The AI agent (`AI_AGENT_ID`), for a ticket the AI will try to answer. */
+    assignedToId?: string | null
+  } = {},
 ): Promise<number> {
   const senderEmail = email.from.toLowerCase()
   const ticket = await db.ticket.create({
@@ -217,6 +245,8 @@ export async function createTicketFromEmail(
       body: email.body,
       bodyHtml: email.bodyHtml ?? null,
       ...(uncategorized ? { category: null } : {}),
+      status,
+      assignedToId,
     },
     select: { id: true },
   })
@@ -239,8 +269,9 @@ export type UpdateTicketResult =
 
 /**
  * Whether `user` may change a ticket's assignee from `from` to `to`. The admin
- * may assign any agent; an agent may only take an unassigned ticket or give
- * back their own. (`updateTicket` checks that `to` is an agent.)
+ * may assign any agent; an agent may only take an unassigned ticket (or one
+ * the AI agent holds) or give back their own. (`updateTicket` checks that
+ * `to` is an agent other than the AI agent.)
  */
 export function canAssign(
   user: CurrentUser,
@@ -248,7 +279,9 @@ export function canAssign(
   to: string | null,
 ): boolean {
   if (isAdmin(user)) return true
-  return (from === null && to === user.id) || (from === user.id && to === null)
+  // A ticket the AI agent holds is as good as unassigned: any agent may take it.
+  const free = from === null || from === AI_AGENT_ID
+  return (free && to === user.id) || (from === user.id && to === null)
 }
 
 /** Changes a ticket's status, category or assignee. */
@@ -259,13 +292,19 @@ export async function updateTicket(
   user: CurrentUser,
 ): Promise<UpdateTicketResult> {
   const ticket = await db.ticket.findUnique({
-    where: { id },
-    select: { assignedToId: true },
+    where: { id, ...agentTicket },
+    select: { assignedToId: true, resolvedAt: true },
   })
   if (!ticket) return { ok: false, reason: 'not-found' }
 
   const data: Prisma.TicketUncheckedUpdateManyInput = {}
-  if (changes.status !== undefined) data.status = changes.status
+  if (changes.status !== undefined) {
+    data.status = changes.status
+    // Resolution time runs until the ticket is first resolved or closed
+    // (resolved then closed keeps the first time); reopening clears it.
+    if (changes.status === TicketStatus.Open) data.resolvedAt = null
+    else if (!ticket.resolvedAt) data.resolvedAt = new Date()
+  }
   if (changes.category !== undefined) data.category = changes.category
 
   const reassigning =
@@ -281,25 +320,40 @@ export async function updateTicket(
         where: { id: to },
         select: { deletedAt: true, role: true },
       })
-      // Only agents handle tickets: not the admin, not a deleted user.
-      if (!assignee || assignee.deletedAt || assignee.role === Role.Admin) {
+      // Only agents handle tickets: not the admin, not a deleted user, and
+      // not the AI agent (only the auto-resolve flow assigns it).
+      if (
+        !assignee ||
+        assignee.deletedAt ||
+        assignee.role === Role.Admin ||
+        to === AI_AGENT_ID
+      ) {
         return { ok: false, reason: 'invalid-assignee' }
       }
     }
     data.assignedToId = to
+  } else if (
+    changes.status === TicketStatus.Open &&
+    ticket.assignedToId === AI_AGENT_ID
+  ) {
+    // Reopening a ticket the AI resolved hands it back to the agents.
+    data.assignedToId = null
   }
 
-  // When reassigning, only update if the assignee is still the one checked
+  // When changing the assignee, only update if it is still the one read
   // above, so two agents taking the same ticket can't both succeed.
   const { count } = await db.ticket.updateMany({
     where: {
       id,
-      ...(reassigning && { assignedToId: ticket.assignedToId }),
+      ...agentTicket,
+      ...(data.assignedToId !== undefined && {
+        assignedToId: ticket.assignedToId,
+      }),
     },
     data,
   })
   if (count === 0) {
-    const exists = await db.ticket.count({ where: { id } })
+    const exists = await db.ticket.count({ where: { id, ...agentTicket } })
     return { ok: false, reason: exists ? 'conflict' : 'not-found' }
   }
 

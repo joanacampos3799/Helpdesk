@@ -111,12 +111,31 @@ export interface ApiError {
 // ---------------------------------------------------------------------------
 
 export enum TicketStatus {
+  /** From email, waiting for the AI to try to answer it. */
+  New = 'new',
+  /** The AI is trying to answer it from the knowledge base. */
+  Processing = 'processing',
   Open = 'open',
   Resolved = 'resolved',
   Closed = 'closed',
 }
 
+/**
+ * The statuses agents set and filter by. `New` and `Processing` are the AI's:
+ * only the auto-resolve job sets them, and the ticket list leaves them out.
+ */
+export const AGENT_TICKET_STATUSES = [
+  TicketStatus.Open,
+  TicketStatus.Resolved,
+  TicketStatus.Closed,
+] as const
+
+/** A status an agent may set or filter by. */
+export type AgentTicketStatus = (typeof AGENT_TICKET_STATUSES)[number]
+
 export const ticketStatusLabels: Record<TicketStatus, string> = {
+  [TicketStatus.New]: 'New',
+  [TicketStatus.Processing]: 'Processing',
   [TicketStatus.Open]: 'Open',
   [TicketStatus.Resolved]: 'Resolved',
   [TicketStatus.Closed]: 'Closed',
@@ -134,7 +153,8 @@ export const ticketCategoryLabels: Record<TicketCategory, string> = {
   [TicketCategory.RefundRequest]: 'Refund Request',
 }
 
-const ticketStatusSchema = z.enum(TicketStatus)
+/** Only the agent statuses: the AI's can't be set or filtered by. */
+const ticketStatusSchema = z.enum(AGENT_TICKET_STATUSES)
 
 const ticketCategorySchema = z.enum(TicketCategory)
 
@@ -210,7 +230,8 @@ export interface TicketListItem {
   /** Also the ticket number shown as "#123". */
   id: number
   subject: string
-  status: TicketStatus
+  /** Never `New` or `Processing`: the API leaves out tickets the AI has. */
+  status: AgentTicketStatus
   category: TicketCategory | null
   senderEmail: string
   senderName: string
@@ -236,6 +257,8 @@ export enum SenderType {
   Agent = 'agent',
   /** The student who sent the ticket, by email. */
   Student = 'student',
+  /** The AI, answering a new ticket from the knowledge base. */
+  Ai = 'ai',
 }
 
 /** One reply in a ticket's thread. */
@@ -347,6 +370,80 @@ export interface TicketSummaryResponse {
   /** Plain text. */
   summary: string
 }
+
+/**
+ * Id of the AI agent: the user (named "AI", created by `bun run db:seed:ai`)
+ * that new tickets are assigned to while the AI tries to auto-resolve them.
+ * Nobody can sign in as it, assign tickets to it, or edit or delete it.
+ */
+export const AI_AGENT_ID = 'ai-agent'
+
+/** GET /api/dashboard: figures about every ticket, for the dashboard. */
+export interface DashboardResponse {
+  /** Every ticket, including those the AI is still working on. */
+  totalTickets: number
+  /** Tickets with status open. */
+  openTickets: number
+  /**
+   * Resolved or closed tickets the AI answered with no staff reply: the AI's
+   * reply was the whole answer.
+   */
+  aiResolvedTickets: number
+  /** `aiResolvedTickets` as a percentage of `totalTickets` (0–100); null without tickets. */
+  aiResolvedPercent: number | null
+  /**
+   * Average time from a ticket's creation to it being resolved or closed, in
+   * milliseconds, over every resolved or closed ticket; null if there is none.
+   */
+  averageResolutionMs: number | null
+  /**
+   * Tickets received each day over the last `DASHBOARD_DAYS` days, oldest
+   * first, ending today; days without tickets are there with 0. Days are
+   * counted in the request's `timeZone`.
+   */
+  ticketsPerDay: TicketsOnDay[]
+}
+
+/** How many tickets arrived on one day. */
+export interface TicketsOnDay {
+  /** The day, `YYYY-MM-DD`. */
+  date: string
+  count: number
+}
+
+/** How many days `DashboardResponse.ticketsPerDay` covers, today included. */
+export const DASHBOARD_DAYS = 30
+
+/**
+ * Whether `timeZone` is an IANA time zone name (`Area/City`, `UTC`) this
+ * runtime knows. Offsets such as `+05:00` are refused: Intl accepts them, but
+ * PostgreSQL reads them with the opposite sign.
+ */
+function isTimeZone(timeZone: string) {
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(timeZone)) {
+    return false
+  }
+  try {
+    new Intl.DateTimeFormat('en', { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * GET /api/dashboard's query: `timeZone` (IANA, e.g. `Europe/Lisbon`; default
+ * UTC) says where a day starts and ends for `ticketsPerDay`.
+ */
+export const dashboardQuerySchema = z.object({
+  timeZone: z
+    .string()
+    .max(64)
+    .refine(isTimeZone, 'Unknown time zone.')
+    .default('UTC'),
+})
+
+export type DashboardQuery = z.infer<typeof dashboardQuerySchema>
 
 /** Longest sender display name of an inbound email, in characters. */
 export const EMAIL_FROM_NAME_MAX_LENGTH = 200

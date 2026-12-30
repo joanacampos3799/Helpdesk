@@ -25,6 +25,7 @@ export function AppLayout() {
             <Link to="/" className="font-semibold">
               Helpdesk
             </Link>
+            <NavItem to="/dashboard">Dashboard</NavItem>
             <NavItem to="/tickets">Tickets</NavItem>
             {user.role === Role.Admin && <NavItem to="/users">Users</NavItem>}
           </div>

@@ -22,12 +22,16 @@ import {
 import type {
   ApiError,
   CreateReplyResponse,
+  PolishContext,
+  PolishReplyResponse,
   TicketResponse,
   TicketsResponse,
 } from '@helpdesk/shared'
+import type { ReplyPolisher } from './ai.ts'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import type { Prisma } from './generated/prisma/client.ts'
+import { POLISH_FAILED, POLISH_UNAVAILABLE } from './replies-router.ts'
 import { resetTestDb, testDb } from './test/db.ts'
 import { createCredentialUser, deleteUser } from './users.ts'
 
@@ -43,13 +47,23 @@ const password = 'a-long-password'
 let server: Server
 let baseUrl: string
 
+/** Stands in for the AI: each test may replace it; records every call. */
+let polisher: ReplyPolisher
+let polishCalls: { draft: string; context: PolishContext }[]
+
 beforeEach(async () => {
   await resetTestDb()
+  polishCalls = []
+  polisher = async (draft) => `Polished: ${draft}`
   server = await new Promise<Server>((resolve) => {
     const s = createApp({
       checkDatabase: async () => {},
       auth,
       db: testDb,
+      polishReply: (draft, context) => {
+        polishCalls.push({ draft, context })
+        return polisher(draft, context)
+      },
     }).listen(0, () => resolve(s))
   })
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -127,6 +141,11 @@ describe('without a session', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ body: 'Hello' }),
       }),
+      await fetch(`${baseUrl}/api/tickets/${id}/replies/polish`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body: 'Hello' }),
+      }),
     ]) {
       expect(res.status).toBe(401)
     }
@@ -134,6 +153,7 @@ describe('without a session', () => {
       TicketStatus.Open,
     )
     expect(await testDb.ticketReply.count()).toBe(0)
+    expect(polishCalls).toHaveLength(0)
   })
 })
 
@@ -831,5 +851,135 @@ describe('POST /api/tickets/:id/replies', () => {
       expect(await res.json()).toEqual({ error: 'Ticket not found.' })
     }
     expect(await testDb.ticketReply.count()).toBe(0)
+  })
+})
+
+describe('POST /api/tickets/:id/replies/polish', () => {
+  function polish(id: number | string, cookie: string, body: unknown) {
+    return fetch(`${baseUrl}/api/tickets/${id}/replies/polish`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+
+  test("answers the polished draft, given the trimmed draft and the ticket's context, and saves nothing", async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id, updatedAt } = await ticket({
+      subject: 'Cannot log in',
+      senderName: 'Lena Park',
+      body: 'My password does not work.',
+    })
+
+    const res = await polish(id, cookie, { body: '  i reset it, try now  ' })
+    expect(res.status).toBe(200)
+    expect((await res.json()) as PolishReplyResponse).toEqual({
+      body: 'Polished: i reset it, try now',
+    })
+    expect(polishCalls).toEqual([
+      {
+        draft: 'i reset it, try now',
+        context: {
+          subject: 'Cannot log in',
+          senderName: 'Lena Park',
+          message: 'My password does not work.',
+        },
+      },
+    ])
+    expect(await testDb.ticketReply.count()).toBe(0)
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.updatedAt).toEqual(updatedAt)
+  })
+
+  test('agents and the admin may polish on any ticket', async () => {
+    const bo = await signedIn('bo@example.com')
+    const ada = await signedIn('ada@example.com', Role.Admin)
+    const { id } = await ticket({ assignedToId: ada.id })
+    for (const { cookie } of [bo, ada]) {
+      expect((await polish(id, cookie, { body: 'Hello' })).status).toBe(200)
+    }
+  })
+
+  test('answers 400 for an invalid draft without calling the AI', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    for (const [body, error] of [
+      [{ body: ' ' }, 'Write a reply.'],
+      [
+        { body: 'x'.repeat(REPLY_MAX_LENGTH + 1) },
+        `Reply must be at most ${REPLY_MAX_LENGTH} characters.`,
+      ],
+      [{}, undefined],
+    ] as const) {
+      const res = await polish(id, cookie, body)
+      expect(res.status).toBe(400)
+      if (error) expect(((await res.json()) as ApiError).error).toBe(error)
+    }
+    expect(polishCalls).toHaveLength(0)
+  })
+
+  test('answers 404 for a missing ticket or a malformed id without calling the AI', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const id of ['999', 'abc', '0']) {
+      const res = await polish(id, cookie, { body: 'Hello' })
+      expect(res.status, id).toBe(404)
+      expect(await res.json()).toEqual({ error: 'Ticket not found.' })
+    }
+    expect(polishCalls).toHaveLength(0)
+  })
+
+  test('answers 502 when the AI fails, without its details', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    polisher = async () => {
+      throw new Error('secret upstream detail')
+    }
+    const error = console.error
+    console.error = () => {}
+    try {
+      const res = await polish(id, cookie, { body: 'Hello' })
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ error: POLISH_FAILED })
+    } finally {
+      console.error = error
+    }
+  })
+
+  test('answers 502 when the AI answers nothing or more than a reply may hold', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    for (const answer of ['  ', 'x'.repeat(REPLY_MAX_LENGTH + 1)]) {
+      polisher = async () => answer
+      const res = await polish(id, cookie, { body: 'Hello' })
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ error: POLISH_FAILED })
+    }
+  })
+
+  test('answers 503 when no AI is configured', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    const noAi = await new Promise<Server>((resolve) => {
+      const s = createApp({
+        checkDatabase: async () => {},
+        auth,
+        db: testDb,
+      }).listen(0, () => resolve(s))
+    })
+    try {
+      const port = (noAi.address() as AddressInfo).port
+      const res = await fetch(
+        `http://127.0.0.1:${port}/api/tickets/${id}/replies/polish`,
+        {
+          method: 'POST',
+          headers: { cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ body: 'Hello' }),
+        },
+      )
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: POLISH_UNAVAILABLE })
+    } finally {
+      noAi.close()
+    }
   })
 })

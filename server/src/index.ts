@@ -1,3 +1,4 @@
+import { createOpenAIReplyPolisher } from './ai.ts'
 import { createApp } from './app.ts'
 import { auth, checkDatabase, prisma } from './db.ts'
 
@@ -16,6 +17,8 @@ const app = createApp({
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   // Empty counts as unset: the webhook then answers 503.
   webhookSecret: process.env.WEBHOOK_SECRET || undefined,
+  // Unset or empty: the reply "Polish" endpoint answers 503.
+  polishReply: createOpenAIReplyPolisher(process.env.OPENAI_API_KEY),
 })
 
 const server = app.listen(port, () => {

@@ -205,6 +205,50 @@ describe('ticketAction (reply)', () => {
   })
 })
 
+describe('ticketAction (polish)', () => {
+  test('posts the trimmed draft to the polish endpoint and returns the polished text, refetching nothing', async () => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { body: 'Hi Lena, try again now.' } })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    expect(
+      await runReplyAction({ intent: 'polish', body: '  try again  ' }),
+    ).toEqual({ ok: true, body: 'Hi Lena, try again now.' })
+    expect(post).toHaveBeenCalledWith(`/tickets/${ticket.id}/replies/polish`, {
+      body: 'try again',
+    })
+    expect(invalidate).not.toHaveBeenCalled()
+  })
+
+  test('refuses a blank draft without calling the API', async () => {
+    const post = vi.spyOn(api, 'post')
+
+    expect(await runReplyAction({ intent: 'polish', body: ' ' })).toEqual({
+      ok: false,
+      error: 'Write a reply.',
+    })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  test("returns the API's message when the AI fails or is unavailable", async () => {
+    for (const [status, error] of [
+      [502, 'Could not polish the reply. Try again.'],
+      [503, 'Polishing is not available right now.'],
+    ] as const) {
+      vi.spyOn(api, 'post').mockRejectedValueOnce(
+        new AxiosError('Failed', String(status), undefined, undefined, {
+          status,
+          data: { error },
+        } as AxiosResponse),
+      )
+      expect(await runReplyAction({ intent: 'polish', body: 'Hello' })).toEqual(
+        { ok: false, error },
+      )
+    }
+  })
+})
+
 test('ticketAction refuses other methods with 405', async () => {
   const result = ticketAction({
     request: new Request(`http://localhost/tickets/${ticket.id}`, {

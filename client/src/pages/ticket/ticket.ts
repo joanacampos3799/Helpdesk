@@ -1,6 +1,10 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { createReplySchema, Role, updateTicketSchema } from '@helpdesk/shared'
-import type { CreateReplyResponse, TicketResponse } from '@helpdesk/shared'
+import type {
+  CreateReplyResponse,
+  PolishReplyResponse,
+  TicketResponse,
+} from '@helpdesk/shared'
 import { api, throwRouteError } from '@/helpers/api'
 import { invalidResult, sendChange } from '@/helpers/action-result'
 import type { ActionResult } from '@/helpers/action-result'
@@ -37,19 +41,32 @@ export async function ticketLoader({ request, params }: LoaderFunctionArgs) {
 /** What `ticketAction` returns to the detail page's fetcher. */
 export type TicketActionData = ActionResult
 
+/** What `ticketAction` returns for a polish request: the improved draft. */
+export type PolishActionData =
+  { ok: true; body: string } | { ok: false; error: string }
+
+/** The `intent` field of a POST that asks to polish the draft. */
+export const POLISH_INTENT = 'polish'
+
 /**
  * Action of /tickets/:ticketId:
  * - PATCH (the property selects): see `updateTicketAction`.
- * - POST (the reply form): see `replyAction`.
+ * - POST with `intent=polish` (the reply form's Polish button): see
+ *   `polishAction`.
+ * - Other POSTs (the reply form): see `replyAction`.
  */
 export async function ticketAction(
   args: ActionFunctionArgs,
-): Promise<TicketActionData> {
+): Promise<TicketActionData | PolishActionData> {
   switch (args.request.method.toUpperCase()) {
     case 'PATCH':
       return updateTicketAction(args)
-    case 'POST':
-      return replyAction(args)
+    case 'POST': {
+      const form = await args.request.clone().formData()
+      return form.get('intent') === POLISH_INTENT
+        ? polishAction(args)
+        : replyAction(args)
+    }
     default:
       throw new Response('Method not allowed', { status: 405 })
   }
@@ -84,6 +101,38 @@ async function replyAction({
   )
   if (result.ok) await queryClient.invalidateQueries({ queryKey: TICKETS_KEY })
   return result
+}
+
+/**
+ * Asks the AI to improve the draft in `body` (POST
+ * /api/tickets/:id/replies/polish). Saves nothing and refetches nothing.
+ * An invalid draft, a missing ticket or the AI failing or being unavailable
+ * (400, 404, 502, 503) comes back as a message for the form.
+ */
+async function polishAction({
+  request,
+  params,
+}: ActionFunctionArgs): Promise<PolishActionData> {
+  const form = await request.formData()
+  const parsed = createReplySchema.safeParse({ body: form.get('body') })
+  if (!parsed.success) return invalidResult(parsed.error, 'Invalid reply.')
+
+  let polished = ''
+  const result = await sendChange(
+    request,
+    async () => {
+      const { data } = await api.post<PolishReplyResponse>(
+        `${ticketPath(params)}/replies/polish`,
+        parsed.data,
+      )
+      polished = data.body
+    },
+    {
+      fallback: 'Could not polish the reply.',
+      inlineStatuses: [400, 404, 502, 503],
+    },
+  )
+  return result.ok ? { ok: true, body: polished } : result
 }
 
 /**

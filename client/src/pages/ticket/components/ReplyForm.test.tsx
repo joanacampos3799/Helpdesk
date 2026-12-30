@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import type { ActionFunctionArgs } from 'react-router'
 import { REPLY_MAX_LENGTH } from '@helpdesk/shared'
 import { renderWithQuery } from '@/test/render'
-import type { TicketActionData } from '@/pages/ticket/ticket'
+import type { PolishActionData, TicketActionData } from '@/pages/ticket/ticket'
 import { ReplyForm } from './ReplyForm'
 
 /**
@@ -14,7 +14,7 @@ import { ReplyForm } from './ReplyForm'
 function renderReplyForm(
   action: (
     args: ActionFunctionArgs,
-  ) => Promise<TicketActionData> = async () => ({
+  ) => Promise<TicketActionData | PolishActionData> = async () => ({
     ok: true,
   }),
 ) {
@@ -32,11 +32,13 @@ function renderReplyForm(
  * fields) and answers with `result`. Assert on `sent` in the test: an
  * `expect` inside an action would fail in the router, not in the test.
  */
-function recordingAction(result: TicketActionData = { ok: true }) {
+function recordingAction(
+  result: TicketActionData | PolishActionData = { ok: true },
+) {
   const sent: { method: string; fields: Record<string, unknown> }[] = []
   const action = async ({
     request,
-  }: ActionFunctionArgs): Promise<TicketActionData> => {
+  }: ActionFunctionArgs): Promise<TicketActionData | PolishActionData> => {
     sent.push({
       method: request.method.toUpperCase(),
       fields: Object.fromEntries(await request.formData()),
@@ -48,6 +50,10 @@ function recordingAction(result: TicketActionData = { ok: true }) {
 
 function replyBox() {
   return screen.getByRole('textbox', { name: 'Your reply' })
+}
+
+function polishButton() {
+  return screen.getByRole('button', { name: /Polish/ })
 }
 
 function sendButton() {
@@ -95,7 +101,7 @@ describe('ReplyForm', () => {
     let finish: (result: TicketActionData) => void = () => {}
     renderReplyForm(
       () =>
-        new Promise<TicketActionData>((resolve) => {
+        new Promise<TicketActionData | PolishActionData>((resolve) => {
           finish = resolve
         }),
     )
@@ -211,5 +217,113 @@ describe('ReplyForm', () => {
     await waitFor(() => expect(replyBox()).toHaveValue(''))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(action).toHaveBeenCalledTimes(2)
+  })
+
+  test('has a "Polish" button before "Send reply"', () => {
+    renderReplyForm()
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.indexOf(polishButton())).toBeLessThan(
+      buttons.indexOf(sendButton()),
+    )
+    expect(polishButton()).toHaveTextContent('Polish')
+    expect(polishButton()).toBeEnabled()
+  })
+
+  test('"Polish" posts the trimmed draft with intent=polish and puts the polished text in the box', async () => {
+    const user = userEvent.setup()
+    const { action, sent } = recordingAction({
+      ok: true,
+      body: 'Hi Lena,\n\nI have reset your password.',
+    })
+    renderReplyForm(action)
+
+    await user.type(replyBox(), '  i reset ur password  ')
+    await user.click(polishButton())
+
+    await waitFor(() =>
+      expect(replyBox()).toHaveValue('Hi Lena,\n\nI have reset your password.'),
+    )
+    expect(sent).toEqual([
+      {
+        method: 'POST',
+        fields: { intent: 'polish', body: 'i reset ur password' },
+      },
+    ])
+  })
+
+  test('the polished reply is sent with "Send reply"', async () => {
+    const user = userEvent.setup()
+    const results: (TicketActionData | PolishActionData)[] = [
+      { ok: true, body: 'Polished text.' },
+      { ok: true },
+    ]
+    const { action, sent } = recordingAction()
+    renderReplyForm(async (args) => {
+      await action(args)
+      return results.shift()!
+    })
+
+    await user.type(replyBox(), 'draft')
+    await user.click(polishButton())
+    await waitFor(() => expect(replyBox()).toHaveValue('Polished text.'))
+    await user.click(sendButton())
+
+    await waitFor(() => expect(replyBox()).toHaveValue(''))
+    expect(sent[1]).toEqual({
+      method: 'POST',
+      fields: { body: 'Polished text.' },
+    })
+  })
+
+  test('refuses to polish an empty draft without calling the action', async () => {
+    const user = userEvent.setup()
+    const action = renderReplyForm()
+
+    await user.click(polishButton())
+
+    expect(await screen.findByText('Write a reply.')).toBeInTheDocument()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  test('shows "Polishing…", disables both buttons and locks the box while polishing', async () => {
+    const user = userEvent.setup()
+    let finish: (result: PolishActionData) => void = () => {}
+    renderReplyForm(
+      () =>
+        new Promise<PolishActionData>((resolve) => {
+          finish = resolve
+        }),
+    )
+
+    await user.type(replyBox(), 'draft')
+    await user.click(polishButton())
+
+    await waitFor(() => expect(polishButton()).toHaveTextContent('Polishing…'))
+    expect(polishButton()).toBeDisabled()
+    expect(sendButton()).toBeDisabled()
+    expect(replyBox()).toHaveAttribute('readonly')
+
+    finish({ ok: true, body: 'Better draft.' })
+    await waitFor(() => expect(replyBox()).toHaveValue('Better draft.'))
+    expect(polishButton()).toHaveTextContent('Polish')
+    expect(polishButton()).toBeEnabled()
+    expect(sendButton()).toBeEnabled()
+    expect(replyBox()).not.toHaveAttribute('readonly')
+  })
+
+  test('shows the error and keeps the draft when polishing fails', async () => {
+    const user = userEvent.setup()
+    renderReplyForm(async () => ({
+      ok: false,
+      error: 'Polishing is not available right now.',
+    }))
+
+    await user.type(replyBox(), 'my draft')
+    await user.click(polishButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not polish the reply')
+    expect(alert).toHaveTextContent('Polishing is not available right now.')
+    expect(replyBox()).toHaveValue('my draft')
   })
 })

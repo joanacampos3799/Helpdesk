@@ -314,6 +314,26 @@ export interface CreateReplyResponse {
   reply: TicketReply
 }
 
+/**
+ * POST /api/tickets/:id/replies/polish body: the agent's draft, checked with
+ * the same rules as a reply (`createReplySchema`). Nothing is saved.
+ */
+export type PolishReplyRequest = CreateReplyRequest
+
+/** POST /api/tickets/:id/replies/polish: the improved draft. */
+export interface PolishReplyResponse {
+  body: string
+}
+
+/** What a reply is about, given to the AI as context when polishing it. */
+export interface PolishContext {
+  subject: string
+  /** The student's display name, so the greeting can use it. */
+  senderName: string
+  /** The student's message (plain text). */
+  message: string
+}
+
 /** Longest sender display name of an inbound email, in characters. */
 export const EMAIL_FROM_NAME_MAX_LENGTH = 200
 

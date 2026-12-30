@@ -10,7 +10,7 @@ export type ActionResult = { ok: true } | { ok: false; error: string }
 export function invalidResult(
   error: z.ZodError,
   fallback = 'Check the details.',
-): ActionResult {
+): Extract<ActionResult, { ok: false }> {
   return { ok: false, error: error.issues[0]?.message ?? fallback }
 }
 

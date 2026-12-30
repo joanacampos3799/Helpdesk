@@ -4,6 +4,7 @@ import { toNodeHandler } from 'better-auth/node'
 import helmet from 'helmet'
 import { Role } from '@helpdesk/shared'
 import type { ApiError, HealthResponse, MeResponse } from '@helpdesk/shared'
+import type { ReplyPolisher } from './ai.ts'
 import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
@@ -31,6 +32,12 @@ export interface AppDependencies {
    * (WEBHOOK_SECRET). Unset: the inbound email webhook answers 503.
    */
   webhookSecret?: string
+  /**
+   * Improves an agent's draft reply with AI (POST
+   * /api/tickets/:id/replies/polish). Unset (no OPENAI_API_KEY): that
+   * endpoint answers 503.
+   */
+  polishReply?: ReplyPolisher
 }
 
 export function createApp({
@@ -39,6 +46,7 @@ export function createApp({
   db,
   trustProxy = false,
   webhookSecret,
+  polishReply,
 }: AppDependencies) {
   const app = express()
   app.set('trust proxy', trustProxy)
@@ -107,8 +115,11 @@ export function createApp({
   // Tickets and their replies, for every signed-in user. Replies first: the
   // tickets router checks the session on every /api/tickets path, so a reply
   // request would otherwise be checked twice.
-  // POST /api/tickets/:id/replies
-  app.use('/api/tickets/:id/replies', createRepliesRouter(db, requireAuth))
+  // POST /api/tickets/:id/replies, POST /api/tickets/:id/replies/polish
+  app.use(
+    '/api/tickets/:id/replies',
+    createRepliesRouter(db, requireAuth, polishReply),
+  )
   // GET /api/tickets; GET, PATCH /api/tickets/:id
   app.use('/api/tickets', createTicketsRouter(db, requireAuth))
 

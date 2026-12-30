@@ -142,6 +142,37 @@ describe('auth', () => {
     const body = (await res.json()) as { code: string }
     expect(body.code).toBe('EMAIL_PASSWORD_SIGN_UP_DISABLED')
   })
+
+  // Not here: the trustedOrigins check. Better Auth skips it when it detects a
+  // test run (bun test sets NODE_ENV=test), so e2e/tests/auth-api.spec.ts
+  // covers it against the e2e API.
+
+  test('the session cookie is HttpOnly and SameSite=Lax', async () => {
+    const baseUrl = await start(databaseUp)
+    await createUserAndSignIn(baseUrl, { email: 'cookie@example.com' })
+    const res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'cookie@example.com', password }),
+    })
+    const sessionCookie = res.headers
+      .getSetCookie()
+      .find((cookie) => cookie.split('=')[0]!.endsWith('session_token'))
+    expect(sessionCookie).toBeDefined()
+    expect(sessionCookie).toMatch(/;\s*HttpOnly/i)
+    expect(sessionCookie).toMatch(/;\s*SameSite=Lax/i)
+  })
+
+  test('sign-in ignores the case of the email', async () => {
+    const baseUrl = await start(databaseUp)
+    await createUserAndSignIn(baseUrl, { email: 'case@example.com' })
+    const res = await fetch(`${baseUrl}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'CASE@Example.COM', password }),
+    })
+    expect(res.status).toBe(200)
+  })
 })
 
 describe('GET /api/me', () => {

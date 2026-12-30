@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CircleAlertIcon, Trash2Icon } from 'lucide-react'
+import { Trash2Icon } from 'lucide-react'
 import { useFetcher } from 'react-router'
 import type { UserListItem } from '@helpdesk/shared'
-import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -14,6 +13,7 @@ import {
   AlertDialogTrigger,
 } from '@/ui/alert-dialog'
 import { Button } from '@/ui/button'
+import { ErrorAlert } from '@/ui/ErrorAlert'
 import { Spinner } from '@/ui/spinner'
 import type { UserActionData } from '@/pages/users/users'
 
@@ -77,13 +77,7 @@ function DeleteUserConfirm({
           longer sign in. This can&apos;t be undone from the app.
         </AlertDialogDescription>
       </AlertDialogHeader>
-      {error && (
-        <Alert variant="destructive">
-          <CircleAlertIcon />
-          <AlertTitle>Could not delete the user</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert title="Could not delete the user" error={error} />
       <AlertDialogFooter>
         <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
         {/* A plain button, not AlertDialogAction (which closes at once):

@@ -23,3 +23,9 @@ export function validate<T extends z.ZodType>(
   res.status(400).json(error)
   return undefined
 }
+
+/** Answers `status` with an `ApiError` body. */
+export function sendError(res: Response, status: number, error: string) {
+  const body: ApiError = { error }
+  res.status(status).json(body)
+}

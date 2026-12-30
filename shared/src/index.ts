@@ -227,12 +227,35 @@ export interface TicketsResponse {
   pageSize: number
 }
 
-/** A ticket with the email it came from. */
+/**
+ * Who wrote a ticket reply. Same values as the `SenderType` enum in the
+ * Prisma schema.
+ */
+export enum SenderType {
+  /** Staff (an agent or the admin), in the app. */
+  Agent = 'agent',
+  /** The student who sent the ticket, by email. */
+  Student = 'student',
+}
+
+/** One reply in a ticket's thread. */
+export interface TicketReply {
+  id: number
+  senderType: SenderType
+  /** Plain text. */
+  body: string
+  /** ISO 8601. */
+  createdAt: string
+}
+
+/** A ticket with the email it came from and its replies. */
 export interface TicketDetail extends TicketListItem {
   /** Plain text. */
   body: string
   /** The email's HTML version, if it had one. Untrusted: never render as HTML. */
   bodyHtml: string | null
+  /** Oldest first. */
+  replies: TicketReply[]
 }
 
 /** GET and PATCH /api/tickets/:id. */
@@ -260,6 +283,31 @@ export const updateTicketSchema = z
   )
 
 export type UpdateTicketRequest = z.infer<typeof updateTicketSchema>
+
+/** Most characters a reply may have. */
+export const REPLY_MAX_LENGTH = 10_000
+
+/**
+ * POST /api/tickets/:id/replies body. The reply form and the server validate
+ * with it. Surrounding whitespace is trimmed.
+ */
+export const createReplySchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(1, 'Write a reply.')
+    .max(
+      REPLY_MAX_LENGTH,
+      `Reply must be at most ${REPLY_MAX_LENGTH} characters.`,
+    ),
+})
+
+export type CreateReplyRequest = z.infer<typeof createReplySchema>
+
+/** POST /api/tickets/:id/replies: the reply just saved. */
+export interface CreateReplyResponse {
+  reply: TicketReply
+}
 
 /**
  * An email received by the support mailbox, which becomes a ticket. Email

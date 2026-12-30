@@ -2,8 +2,13 @@ import { describe, expect, test, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ActionFunctionArgs } from 'react-router'
-import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
-import type { TicketDetail, UserListItem } from '@helpdesk/shared'
+import {
+  Role,
+  SenderType,
+  TicketCategory,
+  TicketStatus,
+} from '@helpdesk/shared'
+import type { TicketDetail, TicketReply, UserListItem } from '@helpdesk/shared'
 import { usersQuery } from '@/pages/users/queries/users'
 import { renderWithQuery, testAdmin } from '@/test/render'
 import type { TestUser } from '@/test/render'
@@ -22,6 +27,7 @@ const ticket: TicketDetail = {
   assignedTo: null,
   body: 'Hello,\n\nThe upload fails.\n\nThanks,\nLena',
   bodyHtml: '<p>Hello,</p><p>The upload fails.</p>',
+  replies: [],
   createdAt: '2026-12-20T13:13:13.000Z',
   updatedAt: '2026-12-20T13:13:13.000Z',
 }
@@ -104,12 +110,19 @@ function messageSection() {
   return screen.getByRole('region', { name: 'Message' })
 }
 
-/** The text of the badges under the title, in order. */
-function badges() {
-  return Array.from(
-    document.querySelectorAll('[data-slot="badge"]'),
-    (badge) => badge.textContent,
-  )
+function statusSelect() {
+  return screen.getByRole('combobox', { name: 'Status' })
+}
+
+function categorySelect() {
+  return screen.getByRole('combobox', { name: 'Category' })
+}
+
+/** The text of a select's options, in order. */
+function optionLabels(select: HTMLElement) {
+  return within(select)
+    .getAllByRole('option')
+    .map((option) => option.textContent)
 }
 
 /** The page formats dates in the runner's locale; expect the same. */
@@ -171,7 +184,7 @@ describe('TicketPage', () => {
     expect(document.querySelector('u, img, script')).toBeNull()
   })
 
-  test('shows the status and category as badges', () => {
+  test('shows the status and category in selects offering every value', () => {
     renderTicketPage({
       data: {
         ...ticket,
@@ -179,16 +192,81 @@ describe('TicketPage', () => {
         category: TicketCategory.RefundRequest,
       },
     })
-    expect(badges()).toEqual(['Resolved', 'Refund Request'])
-    // They are shown only; there are no selects to change them.
-    expect(
-      screen.queryByRole('combobox', { name: /Status|Category/ }),
-    ).not.toBeInTheDocument()
+    expect(statusSelect()).toHaveDisplayValue('Resolved')
+    expect(optionLabels(statusSelect())).toEqual(['Open', 'Resolved', 'Closed'])
+    expect(categorySelect()).toHaveDisplayValue('Refund Request')
+    expect(optionLabels(categorySelect())).toEqual([
+      'Uncategorized',
+      'General Question',
+      'Technical Question',
+      'Refund Request',
+    ])
+  })
+
+  test('every dropdown is in the "Ticket properties" column, not with the message', () => {
+    renderTicketPage()
+    const properties = screen.getByRole('complementary', {
+      name: 'Ticket properties',
+    })
+    for (const name of ['Status', 'Category', 'Assigned to']) {
+      expect(properties).toContainElement(
+        screen.getByRole('combobox', { name }),
+      )
+    }
+    expect(screen.getAllByRole('combobox')).toHaveLength(3)
+    expect(properties).not.toContainElement(messageSection())
   })
 
   test('an uncategorized ticket shows "Uncategorized"', () => {
     renderTicketPage({ data: { ...ticket, category: null } })
-    expect(badges()).toEqual(['Open', 'Uncategorized'])
+    expect(categorySelect()).toHaveValue('')
+    expect(categorySelect()).toHaveDisplayValue('Uncategorized')
+  })
+
+  // Agents and the admin may both change status and category.
+  for (const user of [agent, testAdmin]) {
+    test(`as ${user.role}, choosing a status sends only the status`, async () => {
+      const events = userEvent.setup()
+      const { action, sent } = recordingAction()
+      renderTicketPage({ user, action })
+
+      await events.selectOptions(statusSelect(), TicketStatus.Resolved)
+      await waitFor(() => expect(sent).toHaveLength(1))
+      expect(sent[0]).toEqual({
+        method: 'PATCH',
+        fields: { status: TicketStatus.Resolved },
+      })
+    })
+  }
+
+  test('choosing a category sends it; "Uncategorized" sends an empty value', async () => {
+    const user = userEvent.setup()
+    const { action, sent } = recordingAction()
+    renderTicketPage({ action })
+
+    await user.selectOptions(categorySelect(), TicketCategory.TechnicalQuestion)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await user.selectOptions(categorySelect(), '')
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent).toEqual([
+      {
+        method: 'PATCH',
+        fields: { category: TicketCategory.TechnicalQuestion },
+      },
+      { method: 'PATCH', fields: { category: '' } },
+    ])
+  })
+
+  test('shows the error when a status change is refused', async () => {
+    const user = userEvent.setup()
+    renderTicketPage({
+      action: async () => ({ ok: false, error: 'Ticket not found.' }),
+    })
+
+    await user.selectOptions(statusSelect(), TicketStatus.Closed)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Could not save the ticket')
+    expect(alert).toHaveTextContent('Ticket not found.')
   })
 
   describe('as an agent', () => {
@@ -304,4 +382,120 @@ describe('TicketPage', () => {
     expect(alert).toHaveTextContent('Could not save the ticket')
     expect(alert).toHaveTextContent('Someone else changed the assignee.')
   })
+})
+
+describe('replies', () => {
+  const replies: TicketReply[] = [
+    {
+      id: 1,
+      senderType: SenderType.Agent,
+      body: 'Hi Lena,\n\nWhich browser do you use?',
+      createdAt: '2026-12-20T14:00:00.000Z',
+    },
+    {
+      id: 2,
+      senderType: SenderType.Student,
+      body: 'Firefox.',
+      createdAt: '2026-12-20T15:00:00.000Z',
+    },
+    {
+      id: 3,
+      senderType: SenderType.Agent,
+      body: 'Please try again now.',
+      createdAt: '2026-12-20T15:30:00.000Z',
+    },
+  ]
+
+  function repliesSection() {
+    return screen.getByRole('region', { name: 'Replies' })
+  }
+
+  function replyBox() {
+    return screen.getByRole('textbox', { name: 'Your reply' })
+  }
+
+  test('shows "No replies yet." for a ticket without replies', () => {
+    renderTicketPage()
+    expect(within(repliesSection()).getByText('No replies yet.')).toBeVisible()
+    expect(within(repliesSection()).queryByRole('listitem')).toBeNull()
+  })
+
+  test('shows the thread below the message, in order, with sender, time and body', () => {
+    renderTicketPage({ data: { ...ticket, replies } })
+
+    expect(
+      messageSection().compareDocumentPosition(repliesSection()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const items = within(repliesSection()).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+
+    const first = within(items[0]!).getByRole('article', {
+      name: 'Agent reply',
+    })
+    expect(first).toHaveTextContent(formatDateTime(replies[0]!.createdAt))
+    expect(within(first).getByText(/Which browser/).textContent).toBe(
+      replies[0]!.body,
+    )
+
+    const second = within(items[1]!).getByRole('article', {
+      name: 'Reply from Lena Fischer',
+    })
+    expect(second).toHaveTextContent('Firefox.')
+    expect(second).toHaveTextContent(formatDateTime(replies[1]!.createdAt))
+
+    const third = within(items[2]!).getByRole('article', {
+      name: 'Agent reply',
+    })
+    expect(third).toHaveTextContent('Please try again now.')
+    expect(screen.queryByText('No replies yet.')).toBeNull()
+  })
+
+  test("labels each reply as the student's or an agent's", () => {
+    renderTicketPage({ data: { ...ticket, replies } })
+    const items = within(repliesSection()).getAllByRole('listitem')
+
+    // The student is named after the ticket's sender.
+    const labels = items.map((item) => {
+      const article = within(item).getByRole('article')
+      return within(article).getByText(/^(Agent|Student)$/).textContent
+    })
+    expect(labels).toEqual(['Agent', 'Student', 'Agent'])
+    expect(
+      within(items[1]!).getByRole('article', {
+        name: `Reply from ${ticket.senderName}`,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  test('shows a reply containing HTML as text', () => {
+    renderTicketPage({
+      data: {
+        ...ticket,
+        replies: [{ ...replies[0]!, body: '<b>bold</b><img src="x">' }],
+      },
+    })
+    expect(repliesSection()).toHaveTextContent('<b>bold</b><img src="x">')
+    expect(repliesSection().querySelector('b, img')).toBeNull()
+  })
+
+  for (const user of [agent, testAdmin]) {
+    test(`as ${user.role}, sends the reply with POST and empties the box`, async () => {
+      const events = userEvent.setup()
+      const { action, sent } = recordingAction()
+      renderTicketPage({ user, action })
+
+      await events.type(replyBox(), 'Thanks, fixed now.')
+      await events.click(screen.getByRole('button', { name: 'Send reply' }))
+
+      await waitFor(() => expect(sent).toHaveLength(1))
+      expect(sent[0]).toEqual({
+        method: 'POST',
+        fields: { body: 'Thanks, fixed now.' },
+      })
+      await waitFor(() => expect(replyBox()).toHaveValue(''))
+    })
+  }
+
+  // Validation, the sending state and refusals: ReplyForm.test.tsx.
 })

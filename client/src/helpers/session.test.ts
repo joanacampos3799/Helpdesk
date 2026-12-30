@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { LoaderFunctionArgs } from 'react-router'
 import type { authClient } from '@/helpers/auth-client'
-import { getSession, sessionLoader } from './session'
+import { getSession, safeRedirectPath, sessionLoader } from './session'
 
 type GetSessionResult = Awaited<ReturnType<typeof authClient.getSession>>
 
@@ -87,5 +87,36 @@ describe('sessionLoader', () => {
 
     expect(data).toBe(session.data)
     expect(getSessionSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('signed out on the home page: redirects to /login without redirectTo', async () => {
+    stubGetSession({ data: null, error: null } as unknown as GetSessionResult)
+    const response = await sessionLoader({
+      request: new Request('http://localhost/'),
+    } as unknown as LoaderFunctionArgs).catch((thrown: unknown) => thrown)
+    expect((response as Response).headers.get('Location')).toBe('/login')
+  })
+})
+
+describe('safeRedirectPath', () => {
+  test('keeps a same-site path with its query string', () => {
+    expect(safeRedirectPath('/users')).toBe('/users')
+    expect(safeRedirectPath('/users?x=1')).toBe('/users?x=1')
+  })
+
+  test.each([
+    '//evil.example',
+    'https://evil.example',
+    '/\\evil.example',
+    'javascript:alert(document.domain)',
+    'users',
+    '',
+  ])('sends %s to the home page', (value) => {
+    expect(safeRedirectPath(value)).toBe('/')
+  })
+
+  test('sends a missing value or a file to the home page', () => {
+    expect(safeRedirectPath(null)).toBe('/')
+    expect(safeRedirectPath(new File([], '/users'))).toBe('/')
   })
 })

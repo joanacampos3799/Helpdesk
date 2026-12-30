@@ -116,12 +116,36 @@ model Ticket {
   assignedTo   User?           @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
+  replies      TicketReply[]
 
   @@index([status])
   @@index([category])
   @@index([assignedToId])
   @@index([createdAt])
   @@map("ticket")
+}
+
+// A reply in a ticket's thread, shown oldest first. `senderType` says whose it
+// is: staff (an agent or the admin) write them in the app; student replies
+// will come from email (Phase 3). Staff replies are not emailed to the
+// student yet: that comes with the email provider (Phase 4).
+model TicketReply {
+  id         Int        @id @default(autoincrement())
+  ticketId   Int
+  ticket     Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderType SenderType
+  // Plain text.
+  body       String
+  createdAt  DateTime   @default(now())
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_reply")
+}
+
+// Who wrote a ticket reply: staff in the app, or the student by email.
+enum SenderType {
+  agent
+  student
 }
 
 enum TicketStatus {

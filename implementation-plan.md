@@ -55,12 +55,12 @@ Goal: tickets can be viewed and managed in the app. They are created by a seed s
 - [ ] 2.4 Seed script with sample tickets
 - [x] 2.5 API: list tickets with paging, filters (status, category, assigned agent) and sorting
 - [ ] 2.6 API: get one ticket with its body
-- [ ] 2.7 API: change status, change category, assign agent (with Zod validation)
+- [x] 2.7 API: change status, change category, assign agent (with Zod validation)
 - [x] 2.8 Ticket list page with TanStack Table: columns, sorting, paging
 - [x] 2.9 Filter controls on the ticket list, kept in the URL so filtered views can be shared
 - [x] 2.10 Text search on subject and sender email
 - [ ] 2.11 Ticket detail page: header, status, category, assignment, the email body
-- [ ] 2.12 Status, category and assignment controls on the detail page
+- [x] 2.12 Status, category and assignment controls on the detail page
 - [ ] 2.13 Tests for the ticket API (filters, validation, permissions)
 
 **Done when:** an agent can find a seeded ticket, read it, assign it to themselves and mark it resolved.
@@ -95,7 +95,7 @@ Goal: agents reply to students from the app.
 
 - [ ] 4.1 Outbound email sending through the chosen provider
 - [ ] 4.2 Set threading headers so the student's email app shows the reply in the same conversation
-- [ ] 4.3 Reply box on the ticket detail page
+- [x] 4.3 Reply box on the ticket detail page (replies are saved and shown in a thread under the message; not emailed until 4.1 / 4.4)
 - [ ] 4.4 Send the reply as a queued job; save it as an outgoing message only once sending succeeds
 - [ ] 4.5 Show sending and failed states, with a retry button
 - [ ] 4.6 Option to mark the ticket Resolved when sending

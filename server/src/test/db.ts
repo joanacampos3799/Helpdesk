@@ -22,6 +22,6 @@ export const testDb = createPrisma(url)
 /** Empties every table, so each test starts from a blank database. */
 export async function resetTestDb() {
   await testDb.$executeRawUnsafe(
-    'TRUNCATE TABLE "ticket", "session", "account", "verification", "user" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "ticket_reply", "ticket", "session", "account", "verification", "user" RESTART IDENTITY CASCADE',
   )
 }

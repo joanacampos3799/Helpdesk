@@ -7,6 +7,8 @@ import {
   welcomeHeading,
 } from './fixtures.js'
 
+// The session cookie in a real browser. Its flags (HttpOnly, SameSite) are
+// checked by the server tests (server/src/app.test.ts).
 test.describe('saved session', () => {
   test.use({ storageState: STORAGE_STATE.agent })
 
@@ -16,30 +18,6 @@ test.describe('saved session', () => {
     await page.reload()
     await expect(page).toHaveURL('/')
     await expect(welcomeHeading(page, agent)).toBeVisible()
-  })
-
-  test('the session is shared by a new page in the same browser', async ({
-    context,
-    agent,
-  }) => {
-    const page = await context.newPage()
-    await page.goto('/')
-    await expect(welcomeHeading(page, agent)).toBeVisible()
-  })
-
-  test('the session cookie is HttpOnly and hidden from page scripts', async ({
-    page,
-    context,
-  }) => {
-    await page.goto('/')
-    const cookies = await context.cookies()
-    const session = cookies.find((c) => c.name.endsWith('session_token'))
-    expect(session, 'a session_token cookie is set').toBeDefined()
-    expect(session?.httpOnly).toBe(true)
-    expect(session?.sameSite).toBe('Lax')
-
-    const visibleToScripts = await page.evaluate(() => document.cookie)
-    expect(visibleToScripts).not.toContain('session_token')
   })
 })
 
@@ -60,41 +38,6 @@ test.describe('signing out', () => {
 
     const me = await page.request.get('/api/me')
     expect(me.status()).toBe(401)
-  })
-
-  test('signing out in one tab sends the other tab to /login on its next visit to the same page', async ({
-    page,
-    context,
-    agent,
-  }) => {
-    await signIn(page, agent)
-    const otherTab = await context.newPage()
-    await otherTab.goto('/')
-    await expect(welcomeHeading(otherTab, agent)).toBeVisible()
-
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    await expect(page).toHaveURL('/login')
-
-    // Navigating to the current URL re-runs the session loader.
-    await otherTab.getByRole('link', { name: 'Helpdesk' }).click()
-    await expect(otherTab).toHaveURL('/login')
-  })
-
-  test('signing out in one tab sends the other tab to /login on a full page load', async ({
-    page,
-    context,
-    admin,
-  }) => {
-    await signIn(page, admin)
-    const otherTab = await context.newPage()
-    await otherTab.goto('/users')
-    await expect(otherTab.getByRole('heading', { name: 'Users' })).toBeVisible()
-
-    await page.getByRole('button', { name: 'Sign out' }).click()
-    await expect(page).toHaveURL('/login')
-
-    await otherTab.reload()
-    await expect(otherTab).toHaveURL('/login?redirectTo=%2Fusers')
   })
 
   // Gap: sessionLoader's comment says an ended session "is noticed on the next

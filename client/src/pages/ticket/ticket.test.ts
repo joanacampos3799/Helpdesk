@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { LoaderFunctionArgs } from 'react-router'
+import { AxiosError } from 'axios'
+import type { AxiosResponse } from 'axios'
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { Role, TicketCategory, TicketStatus } from '@helpdesk/shared'
 import type { TicketDetail, UsersResponse } from '@helpdesk/shared'
 import { api } from '@/helpers/api'
 import { queryClient } from '@/helpers/query-client'
 import { ticketQuery } from '@/pages/ticket/queries/ticket'
+import { TICKETS_KEY } from '@/pages/tickets/queries/tickets'
 import { usersQuery } from '@/pages/users/queries/users'
-import { ticketLoader } from './ticket'
+import { ticketAction, ticketLoader } from './ticket'
 
 // Better Auth's client is a proxy that vi.spyOn can't wrap: mock the module.
 const { getSessionMock } = vi.hoisted(() => ({ getSessionMock: vi.fn() }))
@@ -24,6 +27,7 @@ const ticket: TicketDetail = {
   assignedTo: null,
   body: 'Hello',
   bodyHtml: null,
+  replies: [],
   createdAt: '2026-12-20T13:13:13.000Z',
   updatedAt: '2026-12-20T13:13:13.000Z',
 }
@@ -97,4 +101,116 @@ describe('ticketLoader', () => {
     expect(get).toHaveBeenCalledTimes(1)
     expect(get.mock.calls[0]?.[0]).toBe(`/tickets/${ticket.id}`)
   })
+})
+
+/** Runs ticketAction for a PATCH with `fields` as its form data. */
+function runAction(fields: Record<string, string>) {
+  return ticketAction({
+    request: new Request(`http://localhost/tickets/${ticket.id}`, {
+      method: 'PATCH',
+      body: new URLSearchParams(fields),
+    }),
+    params: { ticketId: String(ticket.id) },
+  } as unknown as ActionFunctionArgs)
+}
+
+describe('ticketAction', () => {
+  test('sends only the field that changed', async () => {
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: { ticket } })
+
+    expect(await runAction({ status: TicketStatus.Resolved })).toEqual({
+      ok: true,
+    })
+    expect(await runAction({ category: TicketCategory.RefundRequest })).toEqual(
+      { ok: true },
+    )
+    expect(patch.mock.calls).toEqual([
+      [`/tickets/${ticket.id}`, { status: TicketStatus.Resolved }],
+      [`/tickets/${ticket.id}`, { category: TicketCategory.RefundRequest }],
+    ])
+  })
+
+  test('an empty category clears it (sent as null)', async () => {
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: { ticket } })
+
+    await runAction({ category: '' })
+    expect(patch).toHaveBeenCalledWith(`/tickets/${ticket.id}`, {
+      category: null,
+    })
+  })
+
+  test('refuses an unknown status or category without calling the API', async () => {
+    const patch = vi.spyOn(api, 'patch')
+
+    const invalid: Record<string, string>[] = [
+      { status: 'pending' },
+      { category: 'billing' },
+    ]
+    for (const fields of invalid) {
+      const result = await runAction(fields)
+      expect(result.ok, JSON.stringify(fields)).toBe(false)
+    }
+    expect(patch).not.toHaveBeenCalled()
+  })
+})
+
+/** Runs ticketAction for a POST (the reply form) with `fields`. */
+function runReplyAction(fields: Record<string, string>) {
+  return ticketAction({
+    request: new Request(`http://localhost/tickets/${ticket.id}`, {
+      method: 'POST',
+      body: new URLSearchParams(fields),
+    }),
+    params: { ticketId: String(ticket.id) },
+  } as unknown as ActionFunctionArgs)
+}
+
+describe('ticketAction (reply)', () => {
+  test('posts the trimmed reply and refetches the ticket queries', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: {} })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    expect(await runReplyAction({ body: '  Hello there  ' })).toEqual({
+      ok: true,
+    })
+    expect(post).toHaveBeenCalledWith(`/tickets/${ticket.id}/replies`, {
+      body: 'Hello there',
+    })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: TICKETS_KEY })
+  })
+
+  test('refuses a blank or missing reply without calling the API', async () => {
+    const post = vi.spyOn(api, 'post')
+
+    expect(await runReplyAction({ body: '  ' })).toEqual({
+      ok: false,
+      error: 'Write a reply.',
+    })
+    expect((await runReplyAction({})).ok).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  test("returns the API's message when it refuses the reply", async () => {
+    vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Not Found', '404', undefined, undefined, {
+        status: 404,
+        data: { error: 'Ticket not found.' },
+      } as AxiosResponse),
+    )
+
+    expect(await runReplyAction({ body: 'Hello' })).toEqual({
+      ok: false,
+      error: 'Ticket not found.',
+    })
+  })
+})
+
+test('ticketAction refuses other methods with 405', async () => {
+  const result = ticketAction({
+    request: new Request(`http://localhost/tickets/${ticket.id}`, {
+      method: 'DELETE',
+    }),
+    params: { ticketId: String(ticket.id) },
+  } as unknown as ActionFunctionArgs)
+  await expect(result).rejects.toMatchObject({ status: 405 })
 })

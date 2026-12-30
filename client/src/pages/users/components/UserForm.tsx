@@ -1,14 +1,13 @@
 import { useEffect, useId } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CircleAlertIcon } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { useFetcher } from 'react-router'
 import type * as z from 'zod'
 import { createUserSchema, updateUserSchema } from '@helpdesk/shared'
 import type { UpdateUserRequest, UserListItem } from '@helpdesk/shared'
-import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { DialogClose, DialogFooter } from '@/ui/dialog'
+import { ErrorAlert } from '@/ui/ErrorAlert'
 import {
   Field,
   FieldDescription,
@@ -133,17 +132,12 @@ export function UserForm({
             </Field>
           )}
         />
-        {error && (
-          <Alert variant="destructive">
-            <CircleAlertIcon />
-            <AlertTitle>
-              {editing
-                ? 'Could not save the user'
-                : 'Could not create the user'}
-            </AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        <ErrorAlert
+          title={
+            editing ? 'Could not save the user' : 'Could not create the user'
+          }
+          error={error}
+        />
         <DialogFooter>
           <DialogClose asChild>
             <Button type="button" variant="outline">

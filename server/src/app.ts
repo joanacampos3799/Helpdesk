@@ -8,6 +8,7 @@ import { CLIENT_IP_HEADER } from './auth.ts'
 import type { Auth } from './auth.ts'
 import type { Db } from './prisma.ts'
 import { createInboundEmailRouter } from './inbound-email-router.ts'
+import { createRepliesRouter } from './replies-router.ts'
 import { createRequireAuth } from './require-auth.ts'
 import { createRequireWebhookSecret } from './require-webhook-secret.ts'
 import { createTicketsRouter } from './tickets-router.ts'
@@ -103,8 +104,12 @@ export function createApp({
   // /api/users/:id).
   app.use('/api/users', createUsersRouter(auth, requireAuth))
 
-  // Tickets, for every signed-in user (GET /api/tickets; GET, PATCH
-  // /api/tickets/:id).
+  // Tickets and their replies, for every signed-in user. Replies first: the
+  // tickets router checks the session on every /api/tickets path, so a reply
+  // request would otherwise be checked twice.
+  // POST /api/tickets/:id/replies
+  app.use('/api/tickets/:id/replies', createRepliesRouter(db, requireAuth))
+  // GET /api/tickets; GET, PATCH /api/tickets/:id
   app.use('/api/tickets', createTicketsRouter(db, requireAuth))
 
   // Unknown API routes return JSON instead of Express's default HTML page.

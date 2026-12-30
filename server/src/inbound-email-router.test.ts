@@ -123,6 +123,14 @@ describe('POST /api/inbound-email', () => {
     expect(await testDb.ticket.count()).toBe(0)
   })
 
+  test('checks the secret before the body: a wrong secret with an invalid body gets 401', async () => {
+    const baseUrl = await start()
+    for (const body of [{ ...email, subject: '' }, '{"not json']) {
+      const res = await post(baseUrl, body, { 'x-webhook-secret': 'wrong' })
+      expect(res.status).toBe(401)
+    }
+  })
+
   test('a signed-in session is not enough', async () => {
     const baseUrl = await start()
     await createCredentialUser(auth, {

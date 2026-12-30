@@ -1,36 +1,10 @@
-import { SIGNED_OUT, expect, test, uniqueEmail } from './fixtures.js'
+import { SIGNED_OUT, expect, test } from './fixtures.js'
 
 // Calls the API without a browser session, through the client's /api proxy.
 test.use({ storageState: SIGNED_OUT })
 
-test('GET /api/me without a session returns 401 Not authenticated', async ({
-  request,
-}) => {
-  const res = await request.get('/api/me')
-  expect(res.status()).toBe(401)
-  expect(await res.json()).toEqual({ error: 'Not authenticated' })
-})
-
-test('public sign-up is refused, and the address cannot sign in afterwards', async ({
-  request,
-}) => {
-  const email = uniqueEmail('student')
-  const password = 'a-long-enough-password'
-
-  const signUp = await request.post('/api/auth/sign-up/email', {
-    data: { email, password, name: 'Student' },
-  })
-  expect(signUp.status()).toBe(400)
-  expect(await signUp.json()).toMatchObject({
-    code: 'EMAIL_PASSWORD_SIGN_UP_DISABLED',
-  })
-
-  const signIn = await request.post('/api/auth/sign-in/email', {
-    data: { email, password },
-  })
-  expect(signIn.status()).toBe(401)
-})
-
+// Only e2e: Better Auth skips its origin check when it detects a test run
+// (bun test sets NODE_ENV=test), so the server tests can't see it.
 test('sign-in from an untrusted Origin is refused with 403 Invalid origin', async ({
   request,
   admin,
@@ -56,14 +30,4 @@ test('sign-in from an untrusted Origin is refused with 403 Invalid origin', asyn
     data: credentials,
   })
   expect(fromApp.status()).toBe(200)
-})
-
-test('API responses carry security headers and no X-Powered-By', async ({
-  request,
-}) => {
-  const res = await request.get('/api/health')
-  expect(res.status()).toBe(200)
-  const headers = res.headers()
-  expect(headers['x-content-type-options']).toBe('nosniff')
-  expect(headers['x-powered-by']).toBeUndefined()
 })

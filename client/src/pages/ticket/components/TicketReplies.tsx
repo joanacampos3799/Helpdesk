@@ -1,0 +1,75 @@
+import { SenderType } from '@helpdesk/shared'
+import type { TicketDetail, TicketReply } from '@helpdesk/shared'
+import { dateTimeFormat } from '@/helpers/format'
+import { cn } from '@/helpers/utils'
+import { ReplyForm } from '@/pages/ticket/components/ReplyForm'
+import { Badge } from '@/ui/badge'
+import { Card, CardContent, CardHeader } from '@/ui/card'
+import { Separator } from '@/ui/separator'
+
+/**
+ * The ticket's reply thread, oldest first, and the form to add a reply. Each
+ * reply says whose it is: the student's (named after the ticket's sender) or
+ * an agent's, and the two have different backgrounds.
+ */
+export function TicketReplies({ ticket }: { ticket: TicketDetail }) {
+  const { replies } = ticket
+  return (
+    <section aria-labelledby="ticket-replies">
+      <Card>
+        <CardHeader>
+          <h2 id="ticket-replies" className="text-lg font-semibold">
+            Replies
+          </h2>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-6">
+          {replies.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No replies yet.</p>
+          ) : (
+            <ol className="flex flex-col gap-4">
+              {replies.map((reply) => (
+                <li key={reply.id}>
+                  <Reply reply={reply} ticket={ticket} />
+                </li>
+              ))}
+            </ol>
+          )}
+          <Separator />
+          <ReplyForm />
+        </CardContent>
+      </Card>
+    </section>
+  )
+}
+
+function Reply({
+  reply,
+  ticket,
+}: {
+  reply: TicketReply
+  ticket: TicketDetail
+}) {
+  const student = reply.senderType === SenderType.Student
+  return (
+    <article
+      aria-label={student ? `Reply from ${ticket.senderName}` : 'Agent reply'}
+      className={cn(
+        'flex flex-col gap-2 rounded-lg border p-4',
+        student ? 'bg-muted' : 'bg-card',
+      )}
+    >
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+        <span className="flex items-center gap-2">
+          {student && <span className="font-medium">{ticket.senderName}</span>}
+          <Badge variant={student ? 'outline' : 'secondary'}>
+            {student ? 'Student' : 'Agent'}
+          </Badge>
+        </span>
+        <time dateTime={reply.createdAt} className="text-muted-foreground">
+          {dateTimeFormat.format(new Date(reply.createdAt))}
+        </time>
+      </header>
+      <p className="text-sm whitespace-pre-wrap">{reply.body}</p>
+    </article>
+  )
+}

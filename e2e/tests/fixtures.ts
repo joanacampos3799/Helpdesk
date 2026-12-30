@@ -16,11 +16,6 @@ export interface TestUser {
 
 export type TestRole = 'admin' | 'agent'
 
-/** Body of GET /api/me (MeResponse in @helpdesk/shared, which e2e doesn't depend on). */
-export interface MeBody {
-  user: { id: string; name: string; email: string; role: TestRole }
-}
-
 /** Signed-in sessions saved by auth.setup.ts, for `test.use({ storageState })`. */
 export const STORAGE_STATE: Record<TestRole, string> = {
   admin: fileURLToPath(new URL('../.auth/admin.json', import.meta.url)),
@@ -133,26 +128,6 @@ export function newInboundEmail(
   }
 }
 
-/**
- * Number of tickets whose subject or sender email contains `text`, as a
- * signed-in user sees them (GET /api/tickets?q=). `request` must carry a
- * session, e.g. `page.request` with a saved storageState.
- */
-export async function countTickets(
-  request: APIRequestContext,
-  text: string,
-): Promise<number> {
-  const res = await request.get('/api/tickets', { params: { q: text } })
-  expect(res.status(), 'GET /api/tickets as a signed-in user').toBe(200)
-  const body = (await res.json()) as { total: number }
-  return body.total
-}
-
-/** An address no seeded user has. */
-export function uniqueEmail(prefix = 'nobody'): string {
-  return `${prefix}-${randomUUID()}@example.com`
-}
-
 /** The login form's fields and button. */
 export function loginForm(page: Page) {
   return {
@@ -188,22 +163,6 @@ export async function signIn(page: Page, user: TestUser) {
   await submitLogin(page, user)
   await expect(page).toHaveURL('/')
   await expect(welcomeHeading(page, user)).toBeVisible()
-}
-
-/** The alert the login page shows when sign-in fails. */
-export function signInError(page: Page) {
-  return page.getByRole('alert').filter({ hasText: 'Could not sign in' })
-}
-
-/** Signs in through the login page and expects it to fail with the generic message. */
-export async function expectSignInRefused(
-  page: Page,
-  user: Pick<TestUser, 'email' | 'password'>,
-) {
-  await page.goto('/login')
-  await submitLogin(page, user)
-  await expect(signInError(page)).toContainText('Invalid email or password.')
-  await expect(page).toHaveURL('/login')
 }
 
 /** Credentials for a user a test creates itself, unique to that test. */

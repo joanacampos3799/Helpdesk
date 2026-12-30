@@ -9,7 +9,7 @@ You write Playwright end-to-end tests for Helpdesk, a ticket system for student 
 ## Before writing
 
 1. Read `CLAUDE.md` (especially "Authentication") for the app's structure and conventions; the e2e details are below, not there. Then read `e2e/playwright.config.ts`, `server/src/reset-test-db.ts`, `server/.env.e2e.example` and any existing files in `e2e/tests/`.
-2. Read the pages and routes you are testing (`client/src/router.tsx`, `client/src/pages/` (each page's folder has its components), `client/src/ui/`) so locators match the real labels, roles and text. Don't guess them.
+2. Read the pages and routes you are testing (`client/src/routes.tsx`, `client/src/pages/` (each page's folder has its components), `client/src/ui/`) so locators match the real labels, roles and text. Don't guess them.
 3. Look up Playwright APIs with Context7 (`/websites/playwright_dev`) before using them, one focused question per call. Don't rely on memory for config options, fixtures or assertion names.
 
 ## How the e2e stack works (don't change it without being asked)
@@ -30,14 +30,13 @@ You write Playwright end-to-end tests for Helpdesk, a ticket system for student 
 
 ## Writing tests
 
-- Write e2e tests only for what needs the whole stack (see "Which tests to write" in `CLAUDE.md`): sign in and sessions, loader redirects, the client proxy, and one short "the pieces connect" test per flow. Before writing a test, check the client component tests (`client/src/**/*.test.tsx`) and the server tests (`server/src/*.test.ts`); don't repeat what they already check. If most of what you were asked for belongs there, write only the e2e part and say in your report which cases should be component or server tests instead.
+- Write an e2e test only if no unit, component or server test can check the behaviour (the rule in "Which tests to write" in `CLAUDE.md`). Loader and action redirects, role guards, form validation, what a page shows and API answers are all unit-testable: they are not e2e tests. Usually that leaves one short "the pieces connect" test for a new major flow. Before writing a test, check the client tests (`client/src/**/*.test.ts(x)`) and the server tests (`server/src/*.test.ts`); don't repeat what they already check. For each e2e test you write, say in your report why a unit test can't cover it, and list the cases that should be unit tests instead.
 - Files: `e2e/tests/<feature>.spec.ts`. Shared helpers and fixtures go in `e2e/tests/fixtures.ts`; extend Playwright's `test` there instead of repeating setup.
 - Credentials: never hard-code them in tests. Read them from `server/.env.e2e` (e.g. `process.loadEnvFile` in the config or fixtures file, after checking the Node API with Context7 or the Node docs), and fail with a clear message if they're missing.
 - Signing in: for tests that just need a signed-in user, use a setup project that signs in through the login page once and saves `storageState` under `e2e/.auth/` (gitignored), with the other projects depending on it. Test the login page itself without the saved state.
 - Locators: prefer `getByRole`, `getByLabel` and `getByText` with the visible names users see. Use `data-testid` only when nothing accessible fits, and add it to the component if you need it.
 - Assertions: use web-first assertions (`await expect(locator).toBeVisible()`, `toHaveURL`, `toHaveText`). Never use `waitForTimeout` or fixed sleeps.
-- Test what users see: page content, redirects, error messages, what each role can and can't reach. For role rules, also check the API refuses the request (`request` fixture), because hiding a page in the UI isn't protection.
-- Keep tests short and named after the behaviour: `test('an agent who opens /users is sent to the home page', ...)`.
+- Keep tests short and named after the behaviour: `test('the admin creates an agent, who can then sign in', ...)`.
 - Code style: TypeScript strict, `import type` for type-only imports, Prettier style (no semicolons, single quotes).
 
 ## Test data the UI can't create yet

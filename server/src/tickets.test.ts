@@ -12,13 +12,16 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import {
+  REPLY_MAX_LENGTH,
   Role,
+  SenderType,
   TICKET_PAGE_SIZE_DEFAULT,
   TicketCategory,
   TicketStatus,
 } from '@helpdesk/shared'
 import type {
   ApiError,
+  CreateReplyResponse,
   TicketResponse,
   TicketsResponse,
 } from '@helpdesk/shared'
@@ -119,12 +122,18 @@ describe('without a session', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ status: TicketStatus.Closed }),
       }),
+      await fetch(`${baseUrl}/api/tickets/${id}/replies`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body: 'Hello' }),
+      }),
     ]) {
       expect(res.status).toBe(401)
     }
     expect((await testDb.ticket.findUnique({ where: { id } }))?.status).toBe(
       TicketStatus.Open,
     )
+    expect(await testDb.ticketReply.count()).toBe(0)
   })
 })
 
@@ -401,6 +410,68 @@ describe('GET /api/tickets/:id', () => {
     expect(body.bodyHtml).toBeNull()
   })
 
+  test('a ticket without replies has an empty thread', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    const res = await get(`/api/tickets/${id}`, cookie)
+    const { ticket: body } = (await res.json()) as TicketResponse
+    expect(body.replies).toEqual([])
+  })
+
+  test("returns the ticket's replies oldest first, with their sender type", async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    const other = await ticket()
+    // Saved out of order, to check the sorting.
+    await testDb.ticketReply.createMany({
+      data: [
+        {
+          ticketId: id,
+          senderType: SenderType.Agent,
+          body: 'Third',
+          createdAt: new Date('2026-01-02T11:00:00Z'),
+        },
+        {
+          ticketId: id,
+          senderType: SenderType.Agent,
+          body: 'First',
+          createdAt: new Date('2026-01-02T09:00:00Z'),
+        },
+        {
+          ticketId: id,
+          senderType: SenderType.Student,
+          body: 'Second',
+          createdAt: new Date('2026-01-02T10:00:00Z'),
+        },
+        { ticketId: other.id, senderType: SenderType.Agent, body: 'Elsewhere' },
+      ],
+    })
+
+    const res = await get(`/api/tickets/${id}`, cookie)
+    const { ticket: body } = (await res.json()) as TicketResponse
+    expect(body.replies).toEqual([
+      {
+        id: expect.any(Number),
+        senderType: SenderType.Agent,
+        body: 'First',
+        createdAt: '2026-01-02T09:00:00.000Z',
+      },
+      {
+        id: expect.any(Number),
+        senderType: SenderType.Student,
+        body: 'Second',
+        createdAt: '2026-01-02T10:00:00.000Z',
+      },
+      {
+        id: expect.any(Number),
+        senderType: SenderType.Agent,
+        body: 'Third',
+        createdAt: '2026-01-02T11:00:00.000Z',
+      },
+    ])
+  })
+
   test('a new ticket is a general question unless given a category', async () => {
     const { cookie } = await signedIn('agent@example.com')
     const { id } = await ticket()
@@ -578,5 +649,122 @@ describe('PATCH /api/tickets/:id', () => {
       })
       expect(res.status).toBe(404)
     }
+  })
+})
+
+describe('POST /api/tickets/:id/replies', () => {
+  function post(path: string, cookie: string, body: unknown) {
+    return fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  }
+
+  test('saves a trimmed agent reply and answers 201', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    const res = await post(`/api/tickets/${id}/replies`, cookie, {
+      body: '  Hi Sam,\n\nTry again now.  ',
+    })
+    expect(res.status).toBe(201)
+    const { reply } = (await res.json()) as CreateReplyResponse
+    expect(reply).toEqual({
+      id: expect.any(Number),
+      senderType: SenderType.Agent,
+      body: 'Hi Sam,\n\nTry again now.',
+      createdAt: expect.any(String),
+    })
+
+    const saved = await testDb.ticketReply.findMany({ where: { ticketId: id } })
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({
+      id: reply.id,
+      senderType: SenderType.Agent,
+      body: 'Hi Sam,\n\nTry again now.',
+    })
+  })
+
+  test('a reply from the app is always an agent reply, whatever the body says', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+
+    const res = await post(`/api/tickets/${id}/replies`, cookie, {
+      body: 'Hello',
+      senderType: SenderType.Student,
+    })
+    expect(res.status).toBe(201)
+    const { reply } = (await res.json()) as CreateReplyResponse
+    expect(reply.senderType).toBe(SenderType.Agent)
+    const saved = await testDb.ticketReply.findFirstOrThrow()
+    expect(saved.senderType).toBe(SenderType.Agent)
+  })
+
+  test('agents and the admin may reply to any ticket, assigned or not', async () => {
+    const bo = await signedIn('bo@example.com')
+    const cy = await signedIn('cy@example.com')
+    const ada = await signedIn('ada@example.com', Role.Admin)
+    const { id } = await ticket({ assignedToId: cy.id })
+
+    for (const { cookie } of [bo, cy, ada]) {
+      const res = await post(`/api/tickets/${id}/replies`, cookie, {
+        body: 'Hello',
+      })
+      expect(res.status).toBe(201)
+    }
+    expect(await testDb.ticketReply.count({ where: { ticketId: id } })).toBe(3)
+  })
+
+  test('marks the ticket as updated, without changing its status', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id, updatedAt } = await ticket({ status: TicketStatus.Resolved })
+
+    await post(`/api/tickets/${id}/replies`, cookie, { body: 'Hello' })
+
+    const saved = await testDb.ticket.findUniqueOrThrow({ where: { id } })
+    expect(saved.updatedAt.getTime()).toBeGreaterThan(updatedAt.getTime())
+    expect(saved.status).toBe(TicketStatus.Resolved)
+  })
+
+  test('answers 400 for an empty, blank, too long or missing body', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    for (const [body, error] of [
+      [{ body: '' }, 'Write a reply.'],
+      [{ body: ' \n\t ' }, 'Write a reply.'],
+      [
+        { body: 'x'.repeat(REPLY_MAX_LENGTH + 1) },
+        `Reply must be at most ${REPLY_MAX_LENGTH} characters.`,
+      ],
+      [{}, undefined],
+      [{ body: 42 }, undefined],
+    ] as const) {
+      const res = await post(`/api/tickets/${id}/replies`, cookie, body)
+      expect(res.status, JSON.stringify(body).slice(0, 40)).toBe(400)
+      if (error) expect(((await res.json()) as ApiError).error).toBe(error)
+    }
+    expect(await testDb.ticketReply.count()).toBe(0)
+  })
+
+  test('accepts a reply of exactly the maximum length', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    const { id } = await ticket()
+    const res = await post(`/api/tickets/${id}/replies`, cookie, {
+      body: 'x'.repeat(REPLY_MAX_LENGTH),
+    })
+    expect(res.status).toBe(201)
+  })
+
+  test('answers 404 for a missing ticket or an id that is not a number', async () => {
+    const { cookie } = await signedIn('agent@example.com')
+    for (const id of ['999', 'abc', '0']) {
+      const res = await post(`/api/tickets/${id}/replies`, cookie, {
+        body: 'Hello',
+      })
+      expect(res.status, id).toBe(404)
+      expect(await res.json()).toEqual({ error: 'Ticket not found.' })
+    }
+    expect(await testDb.ticketReply.count()).toBe(0)
   })
 })

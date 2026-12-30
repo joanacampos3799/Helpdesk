@@ -1,5 +1,4 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CircleAlertIcon } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import {
   useActionData,
@@ -9,8 +8,8 @@ import {
 } from 'react-router'
 import { loginSchema } from '@/pages/login/login'
 import type { LoginActionData, LoginValues } from '@/pages/login/login'
-import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
+import { ErrorAlert } from '@/ui/ErrorAlert'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/ui/field'
 import { Input } from '@/ui/input'
 import { Spinner } from '@/ui/spinner'
@@ -75,13 +74,7 @@ export function LoginForm() {
             </Field>
           )}
         />
-        {actionData?.error && (
-          <Alert variant="destructive">
-            <CircleAlertIcon />
-            <AlertTitle>Could not sign in</AlertTitle>
-            <AlertDescription>{actionData.error}</AlertDescription>
-          </Alert>
-        )}
+        <ErrorAlert title="Could not sign in" error={actionData?.error} />
         <Button type="submit" disabled={submitting}>
           {submitting && <Spinner />}
           {submitting ? 'Signing in…' : 'Sign in'}

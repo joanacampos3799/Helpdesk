@@ -1,10 +1,17 @@
-import { AssigneeFilter, Role, UNCATEGORIZED } from '@helpdesk/shared'
+import {
+  AssigneeFilter,
+  Role,
+  SenderType,
+  UNCATEGORIZED,
+} from '@helpdesk/shared'
 import type {
+  CreateReplyRequest,
   InboundEmail,
   TicketCategory,
   TicketDetail,
   TicketListItem,
   TicketListQuery,
+  TicketReply,
   TicketsResponse,
   TicketStatus,
   UpdateTicketRequest,
@@ -17,6 +24,9 @@ export interface CurrentUser {
   id: string
   role?: string | null
 }
+
+/** The 404 message of every ticket route (tickets and their replies). */
+export const TICKET_NOT_FOUND = 'Ticket not found.'
 
 const isAdmin = (user: CurrentUser) => user.role === Role.Admin
 
@@ -113,21 +123,76 @@ export async function listTickets(
   }
 }
 
-/** A ticket with its body, or null if there is none. */
+const replySelect = {
+  id: true,
+  senderType: true,
+  body: true,
+  createdAt: true,
+} satisfies Prisma.TicketReplySelect
+
+type ReplyRow = Prisma.TicketReplyGetPayload<{ select: typeof replySelect }>
+
+function toTicketReply(reply: ReplyRow): TicketReply {
+  return {
+    id: reply.id,
+    // Same values as the Prisma enum (checked in enum-check.ts).
+    senderType: reply.senderType as SenderType,
+    body: reply.body,
+    createdAt: reply.createdAt.toISOString(),
+  }
+}
+
+/** A ticket with its body and replies (oldest first), or null if there is none. */
 export async function getTicket(
   db: Db,
   id: number,
 ): Promise<TicketDetail | null> {
   const ticket = await db.ticket.findUnique({
     where: { id },
-    select: { ...ticketSelect, body: true, bodyHtml: true },
+    select: {
+      ...ticketSelect,
+      body: true,
+      bodyHtml: true,
+      replies: {
+        // The id breaks ties between replies saved in the same millisecond.
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: replySelect,
+      },
+    },
   })
   if (!ticket) return null
   return {
     ...toTicketListItem(ticket),
     body: ticket.body,
     bodyHtml: ticket.bodyHtml,
+    replies: ticket.replies.map(toTicketReply),
   }
+}
+
+/**
+ * Adds a staff reply (`SenderType.Agent`, written in the app by an agent or
+ * the admin) to a ticket and marks the ticket as updated. Returns the reply,
+ * or null if there is no such ticket. (Student replies will be added by email
+ * ingestion, with `SenderType.Student`.)
+ */
+export async function createReply(
+  db: Db,
+  ticketId: number,
+  { body }: CreateReplyRequest,
+): Promise<TicketReply | null> {
+  return db.$transaction(async (tx) => {
+    // Bumps updatedAt (the list sorts by it); none updated = no ticket.
+    const { count } = await tx.ticket.updateMany({
+      where: { id: ticketId },
+      data: { updatedAt: new Date() },
+    })
+    if (count === 0) return null
+    const reply = await tx.ticketReply.create({
+      data: { ticketId, senderType: SenderType.Agent, body },
+      select: replySelect,
+    })
+    return toTicketReply(reply)
+  })
 }
 
 /**

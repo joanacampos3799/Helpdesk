@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'
-import { Role, updateTicketSchema } from '@helpdesk/shared'
-import type { TicketResponse } from '@helpdesk/shared'
+import { createReplySchema, Role, updateTicketSchema } from '@helpdesk/shared'
+import type { CreateReplyResponse, TicketResponse } from '@helpdesk/shared'
 import { api, throwRouteError } from '@/helpers/api'
 import { invalidResult, sendChange } from '@/helpers/action-result'
 import type { ActionResult } from '@/helpers/action-result'
@@ -38,18 +38,64 @@ export async function ticketLoader({ request, params }: LoaderFunctionArgs) {
 export type TicketActionData = ActionResult
 
 /**
- * Action of /tickets/:ticketId: changes status, category or assignee
- * (PATCH /api/tickets/:id). Sent fields only; an empty category or assignee
- * clears it. Refused changes (400, 403, 404, 409) come back as the API's
- * message; on success every ticket query is refetched.
+ * Action of /tickets/:ticketId:
+ * - PATCH (the property selects): see `updateTicketAction`.
+ * - POST (the reply form): see `replyAction`.
  */
-export async function ticketAction({
+export async function ticketAction(
+  args: ActionFunctionArgs,
+): Promise<TicketActionData> {
+  switch (args.request.method.toUpperCase()) {
+    case 'PATCH':
+      return updateTicketAction(args)
+    case 'POST':
+      return replyAction(args)
+    default:
+      throw new Response('Method not allowed', { status: 405 })
+  }
+}
+
+/** The ticket's API path, from the route's `:ticketId`. */
+function ticketPath(params: ActionFunctionArgs['params']) {
+  return `/tickets/${encodeURIComponent(params.ticketId ?? '')}`
+}
+
+/**
+ * Adds a reply (POST /api/tickets/:id/replies) from the form's `body`. An
+ * invalid body or a refusal (400, 404) comes back as a message for the form;
+ * on success every ticket query is refetched, so the thread shows the reply.
+ */
+async function replyAction({
   request,
   params,
 }: ActionFunctionArgs): Promise<TicketActionData> {
-  if (request.method.toUpperCase() !== 'PATCH') {
-    throw new Response('Method not allowed', { status: 405 })
-  }
+  const form = await request.formData()
+  const parsed = createReplySchema.safeParse({ body: form.get('body') })
+  if (!parsed.success) return invalidResult(parsed.error, 'Invalid reply.')
+
+  const result = await sendChange(
+    request,
+    () =>
+      api.post<CreateReplyResponse>(
+        `${ticketPath(params)}/replies`,
+        parsed.data,
+      ),
+    { fallback: 'Could not send the reply.', inlineStatuses: [400, 404] },
+  )
+  if (result.ok) await queryClient.invalidateQueries({ queryKey: TICKETS_KEY })
+  return result
+}
+
+/**
+ * Changes status, category or assignee (PATCH /api/tickets/:id). Sent fields
+ * only; an empty category or assignee clears it. Refused changes (400, 403,
+ * 404, 409) come back as the API's message; on success every ticket query is
+ * refetched.
+ */
+async function updateTicketAction({
+  request,
+  params,
+}: ActionFunctionArgs): Promise<TicketActionData> {
   const form = await request.formData()
   const field = (name: string) => {
     const value = form.get(name)
@@ -65,11 +111,7 @@ export async function ticketAction({
 
   const result = await sendChange(
     request,
-    () =>
-      api.patch<TicketResponse>(
-        `/tickets/${encodeURIComponent(params.ticketId ?? '')}`,
-        parsed.data,
-      ),
+    () => api.patch<TicketResponse>(ticketPath(params), parsed.data),
     {
       fallback: 'Could not save the ticket.',
       inlineStatuses: [400, 403, 404, 409],
